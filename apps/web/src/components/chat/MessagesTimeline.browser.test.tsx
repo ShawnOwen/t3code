@@ -230,6 +230,53 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+it("reads prompts and replies aloud and cancels playback when the thread changes", async () => {
+  const entries = [
+    message("Read **my prompt**", {}, "spoken-prompt"),
+    message(
+      `[The answer](https://example.invalid). ${"Another sentence follows. ".repeat(12)}`,
+      { role: "assistant" },
+      "spoken-reply",
+    ),
+  ];
+  await using screen = await renderTimeline(entries);
+  const voice: SpeechSynthesisVoice = {
+    default: true,
+    lang: "en-US",
+    localService: true,
+    name: "Test voice",
+    voiceURI: "test-voice",
+  };
+  using _voices = vi.spyOn(window.speechSynthesis, "getVoices").mockReturnValue([voice]);
+  using voiceSetter = vi
+    .spyOn(SpeechSynthesisUtterance.prototype, "voice", "set")
+    .mockImplementation(() => {});
+  using speak = vi.spyOn(window.speechSynthesis, "speak").mockImplementation(() => {});
+  using cancel = vi.spyOn(window.speechSynthesis, "cancel").mockImplementation(() => {});
+
+  const [prompt, reply] = screen.buttons("Read aloud");
+  await click(prompt!);
+  expect(speak.mock.calls[0]?.[0].text).toBe("Read my prompt.");
+  expect(voiceSetter).toHaveBeenCalledWith(voice);
+  expect(prompt!.getAttribute("aria-label")).toBe("Stop reading aloud");
+  await click(reply!);
+  expect(cancel).toHaveBeenCalledOnce();
+  const response = speak.mock.calls[1]![0];
+  expect(response.text).toMatch(/^The answer\./);
+  expect(response.text).not.toContain("example.invalid");
+  const end = new SpeechSynthesisEvent("end", { utterance: response });
+  await act(async () => response.dispatchEvent(end));
+  expect(speak).toHaveBeenCalledTimes(3);
+  expect(reply!.getAttribute("aria-label")).toBe("Stop reading aloud");
+  await click(reply!);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  await click(prompt!);
+  await screen.rerender(<MessagesTimeline {...baseProps()} timelineEntries={[]} />);
+  expect(cancel).toHaveBeenCalledTimes(3);
+  await act(async () => speak.mock.calls[3]![0].dispatchEvent(end));
+  expect(speak).toHaveBeenCalledTimes(4);
+});
+
 describe("MessagesTimeline work rows", () => {
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();

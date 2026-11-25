@@ -1,0 +1,58 @@
+import { useGT } from "gt-react";
+import { SquareIcon, Volume2Icon } from "lucide-react";
+import { use, useSyncExternalStore } from "react";
+import {
+  isReadingMessage,
+  subscribeToMessageReadAloud,
+  supportsMessageReadAloud,
+  toggleMessageReadAloud,
+} from "../../speech/messageReadAloud";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { TimelineRowCtx } from "./timelineRowContext";
+
+const notReading = () => false;
+
+export function MessageReadAloudButton({ messageId, text }: { messageId: string; text: string }) {
+  const { routeThreadKey } = use(TimelineRowCtx);
+  const gt = useGT();
+  const reading = useSyncExternalStore(
+    subscribeToMessageReadAloud,
+    () => isReadingMessage(routeThreadKey, messageId),
+    notReading,
+  );
+  if (!text.trim() || !supportsMessageReadAloud()) return null;
+
+  const label = reading ? gt("Stop reading aloud") : gt("Read aloud");
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label={label}
+            type="button"
+            size="xs"
+            variant={reading ? "ghost" : "ghost-muted"}
+            onClick={() =>
+              toggleMessageReadAloud(routeThreadKey, messageId, text, (failure) => {
+                toastManager.add({
+                  type: "error",
+                  title:
+                    failure === "no-text"
+                      ? gt("This message has no text to read aloud.")
+                      : failure === "no-voice"
+                        ? gt("No on-device speech voice is available.")
+                        : gt("Could not read the message aloud."),
+                });
+              })
+            }
+          />
+        }
+      >
+        {reading ? <SquareIcon className="size-3" /> : <Volume2Icon className="size-3" />}
+      </TooltipTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
