@@ -13171,5 +13171,10 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
   "9429f8ff8866edac": "Processor",
-  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt."
+  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
+  "47a1287e687fc71d": "Trådvy (aktiv)",
+  "42b926e0785607db": "Trådvy",
+  "3f0d83b200c1d946": "Inga olästa trådar",
+  "862fea90963b722b": "Senaste först",
+  "ee96298a2d03065d": "Endast olästa"
 }

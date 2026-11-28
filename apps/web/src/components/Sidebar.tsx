@@ -1,3 +1,4 @@
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
@@ -75,6 +76,7 @@ import {
   FolderPlusIcon,
   PlusIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
 } from "lucide-react";
 import {
   useEffect,
@@ -194,6 +196,7 @@ import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
+  hasUnseenCompletion,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -205,6 +208,7 @@ import {
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -259,6 +263,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "./ui/combobox";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -435,6 +440,7 @@ function routeThreadOnly(
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
+  readonly includeOlderSettled: boolean;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -519,7 +525,7 @@ function useSidebarThreads(input: {
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
-    expanded: settledShelfExpanded,
+    expanded: settledShelfExpanded || input.includeOlderSettled,
     visibleCount: settledVisibleCount,
   });
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
@@ -1354,6 +1360,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const [mostRecent, setMostRecent] = useLocalStorage(
+    "t3code:sidebar:most-recent",
+    false,
+    Schema.Boolean,
+  );
+  const [unreadOnly, setUnreadOnly] = useLocalStorage(
+    "t3code:sidebar:unread-only",
+    false,
+    Schema.Boolean,
+  );
+  const customThreadView = mostRecent || unreadOnly;
+  const localVisits = useUiStateStore((state) =>
+    unreadOnly ? state.threadLastVisitedAtById : null,
+  );
+
   const {
     workingShelfEnabled,
     pinnedThreads,
@@ -1382,8 +1403,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
-    orderedThreadKeys,
-    threadByKey,
+    orderedThreadKeys: defaultOrderedThreadKeys,
+    threadByKey: defaultThreadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -1392,6 +1413,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
+    includeOlderSettled: customThreadView,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -1410,6 +1432,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+
+  const viewThreads = customThreadView
+    ? searchableThreads.filter(
+        (thread) =>
+          !unreadOnly ||
+          hasUnseenCompletion({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localVisits?.[threadShellKey(thread)],
+            ),
+          }),
+      )
+    : [];
+  if (mostRecent) {
+    const activity = new Map(
+      viewThreads.map((thread) => [
+        threadShellKey(thread),
+        Date.parse(resolveThreadActivityTimestamp(thread) ?? thread.createdAt) || 0,
+      ]),
+    );
+    viewThreads.sort(
+      (a, b) =>
+        activity.get(threadShellKey(b))! - activity.get(threadShellKey(a))! ||
+        threadShellKey(a).localeCompare(threadShellKey(b)),
+    );
+  }
+
+  const threadByKey = customThreadView
+    ? new Map(viewThreads.map((thread) => [threadShellKey(thread), thread]))
+    : defaultThreadByKey;
+  const orderedThreadKeys = customThreadView
+    ? viewThreads.map(threadShellKey)
+    : defaultOrderedThreadKeys;
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -1499,7 +1555,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const orderedRowKeys = customThreadView
+    ? orderedThreadKeys
+    : [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -3132,6 +3190,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
+              threadView={
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <SidebarHeaderIconButton
+                        label={customThreadView ? gt("Thread view (active)") : gt("Thread view")}
+                        isActive={customThreadView}
+                      >
+                        <SlidersHorizontalIcon className="size-4" />
+                      </SidebarHeaderIconButton>
+                    }
+                  />
+                  <MenuPopup align="end">
+                    <MenuCheckboxItem checked={mostRecent} onCheckedChange={setMostRecent}>
+                      <T>Most recent</T>
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem checked={unreadOnly} onCheckedChange={setUnreadOnly}>
+                      <T>Unread only</T>
+                    </MenuCheckboxItem>
+                  </MenuPopup>
+                </Menu>
+              }
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -3478,6 +3558,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
+          !customThreadView &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
@@ -3580,6 +3661,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            customThreadView ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3587,10 +3669,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           navigationParent={
-                            folderRow ??
-                            (section === "working" || section === "snoozed" || section === "settled"
-                              ? `shelf:${section}`
-                              : undefined)
+                            customThreadView
+                              ? undefined
+                              : (folderRow ??
+                                (section === "working" ||
+                                section === "snoozed" ||
+                                section === "settled"
+                                  ? `shelf:${section}`
+                                  : undefined))
                           }
                           variantAction={
                             section === "snoozed"
@@ -3680,6 +3766,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    if (customThreadView) {
+                      return viewThreads.length > 0 ? (
+                        viewThreads.map((thread) =>
+                          renderThreadRow(thread, sectionByThreadKey.get(threadShellKey(thread))!),
+                        )
+                      ) : (
+                        <li
+                          role="status"
+                          className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                        >
+                          {unreadOnly ? gt("No unread threads") : gt("No threads found")}
+                        </li>
+                      );
+                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
@@ -3849,12 +3949,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {(
+                    customThreadView
+                      ? settledCount > settledThreads.length
+                      : settledShelfExpanded && hiddenSettledCount > 0
+                  ) ? (
                     <li className="list-none">
                       <button
                         type="button"
                         data-sidebar-row="settled:more"
-                        data-sidebar-parent="shelf:settled"
+                        data-sidebar-parent={customThreadView ? undefined : "shelf:settled"}
                         aria-disabled={olderSettledShelf.loading}
                         onClick={() => {
                           if (olderSettledShelf.loading) return;
@@ -3869,12 +3973,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? gt("Loading")
                           : olderSettledShelf.failed
                             ? gt("Could not load older threads. Retry")
-                            : gt(
-                                "{count, plural, one {Show {count} more} other {Show {count} more}}",
-                                {
-                                  count: Math.min(hiddenSettledCount, SETTLED_TAIL_PAGE_COUNT),
-                                },
-                              )}
+                            : customThreadView
+                              ? gt("Load more")
+                              : gt(
+                                  "{count, plural, one {Show {count} more} other {Show {count} more}}",
+                                  {
+                                    count: Math.min(hiddenSettledCount, SETTLED_TAIL_PAGE_COUNT),
+                                  },
+                                )}
                       </button>
                     </li>
                   ) : null}
