@@ -41,6 +41,14 @@ exporting a table preserves the TeX.
 The composer keeps TeX source editable, including when rich text is enabled. The Render math
 preference is saved separately on each device.
 
+## New thread layout on this display
+
+On desktop, move the window to the display you want to configure. In **Settings → Appearance**,
+choose **Files** or **Browser** under **New thread layout on this display**. Files uses 62% of the
+workspace beside the thread list and Browser uses 65%. A draft without a project opens Browser when
+available. You can still resize the divider for individual threads. Choose **Off** to turn off the
+default for future drafts on that display.
+
 ## Motion
 
 The main sidebar, right panel, and terminal drawer open and close immediately by default. Move the

@@ -5,6 +5,7 @@ import {
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
+  DesktopWindowDisplaySchema,
   EDITORS,
   EditorId,
   PickedThemeFileSchema,
@@ -51,6 +52,7 @@ import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermiss
 import { m } from "../../i18n/messages.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { readWindowDisplay } from "../../window/WindowDisplay.ts";
 import {
   extractDistroFromUncPath,
   resolveWslPickFolderDefaultPath,
@@ -146,6 +148,17 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const window = yield* electronWindow.currentMainOrFirst;
     return Option.isSome(window) && window.value.isFullScreen();
+  }),
+});
+
+export const getWindowDisplay = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_WINDOW_DISPLAY_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(DesktopWindowDisplaySchema),
+  handler: Effect.fn("desktop.ipc.window.getWindowDisplay")(function* () {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.main;
+    return Option.isSome(window) ? readWindowDisplay(window.value) : null;
   }),
 });
 
