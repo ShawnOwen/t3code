@@ -13171,5 +13171,10 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
   "9429f8ff8866edac": "Processor",
-  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt."
+  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
+  "f83a8e1234105a07": "Move to project",
+  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
+  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
+  "c02df7d9079e09c0": "Thread moved to \"{project}\"",
+  "0c271911b4353bd1": "Could not move thread"
 }

@@ -29,6 +29,37 @@ export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly isScratch?: true;
 }
 
+export function threadMoveProjects(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "projectId"
+    | "worktreePath"
+    | "lineage"
+    | "delegatedFrom"
+    | "workflowRun"
+    | "archivedAt"
+  >,
+  projects: ReadonlyArray<EnvironmentProject>,
+): ReadonlyArray<EnvironmentProject> {
+  if (
+    thread.archivedAt != null ||
+    thread.worktreePath != null ||
+    thread.lineage.parentThreadId != null ||
+    thread.delegatedFrom != null ||
+    thread.workflowRun != null
+  ) {
+    return [];
+  }
+  return projects.filter(
+    (project) =>
+      project.environmentId === thread.environmentId &&
+      project.id !== thread.projectId &&
+      project.archivedAt == null &&
+      !project.isScratch,
+  );
+}
+
 /**
  * The projection stays nested so the server projection and all structurally
  * shared collections retain their identities.

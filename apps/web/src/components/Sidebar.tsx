@@ -48,6 +48,7 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
+  threadMoveProjects,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -58,6 +59,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -977,6 +979,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     confirmAndUnpinThread,
     setThreadAutoSettle,
     turnThreadIntoProject,
+    moveThreadToProject,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -2747,6 +2750,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           timestampFormat,
           thread.environmentId,
         );
+        const moveProjects =
+          serverConfigs.get(thread.environmentId)?.environment.capabilities.threadProjectMove ===
+            true && readEnvironmentScope(thread.environmentId, AuthSettingsWriteScope)
+            ? threadMoveProjects(thread, projects)
+            : [];
         const threadProjectGroup =
           projectGroupsRef.current.find((project) =>
             project.memberProjectRefs.some(
@@ -2784,6 +2792,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              moveProjects,
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2815,6 +2824,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        const moveProject = moveProjects.find(
+          (project) => clicked.value === `move-to-project:${project.id}`,
+        );
+        if (moveProject) {
+          await moveThreadToProject(threadRef, thread.projectId, moveProject);
           return;
         }
         switch (clicked.value) {

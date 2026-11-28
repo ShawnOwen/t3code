@@ -13159,5 +13159,10 @@
   "236911500e5aff7c": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
   "81aafe06d7fede9a": "Donde T3 Code guarda sus datos y worktrees",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos."
+  "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
+  "f83a8e1234105a07": "Move to project",
+  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
+  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
+  "c02df7d9079e09c0": "Thread moved to \"{project}\"",
+  "0c271911b4353bd1": "Could not move thread"
 }

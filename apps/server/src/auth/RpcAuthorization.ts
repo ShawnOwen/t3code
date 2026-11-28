@@ -355,6 +355,12 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+    (payload as OrchestrationV2Command).type === "thread.project.move"
+  ) {
+    return [AuthOrchestrationOperateScope, AuthSettingsWriteScope];
+  }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
   return sendsProviderSignOutPrompt(method, payload)

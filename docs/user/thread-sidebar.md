@@ -39,6 +39,12 @@ While enabled, Active is sorted by most recent return (manual reordering is paus
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
 
+## Move a thread to another project
+
+Open the thread menu and choose **Move to project**. Review the destination workspace before confirming. The thread keeps its link and history. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use.
+
+Move an idle, unarchived thread that uses the project root to another project in the same environment. Finish pending work and unbind scheduled tasks before moving. Threads tied to a worktree, pull request, guest share, or related thread require their existing workspace. Workspace files and old provider sessions stay in their original locations.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |

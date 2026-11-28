@@ -166,6 +166,23 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 
+const ThreadMoveTool = Tool.make("t3_thread_move", {
+  ...commandTool,
+  description:
+    "Move an idle thread to a different project in the same environment. Pass its current and destination project IDs. The thread keeps its ID and transcript. Future runs use the destination workspace and a fresh provider session. After a lost reply, retry with the same clientRequestId.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: ThreadId,
+    expectedProjectId: ProjectId,
+    targetProjectId: ProjectId,
+    clientRequestId: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({ threadId: ThreadId, projectId: ProjectId, sequence: NonNegativeInt }),
+})
+  .annotate(Tool.Title, "Move a thread to a project")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
+
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
@@ -261,6 +278,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadMoveTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

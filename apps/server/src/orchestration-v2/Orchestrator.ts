@@ -681,6 +681,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-watch.checks-reopen":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
+    case "thread.project.move":
     case "thread.project.adopt-folder":
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
@@ -6120,6 +6121,131 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
     });
   });
+
+  const dispatchThreadProjectMove = Effect.fn("orchestrationV2.dispatch.threadProjectMove")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.project.move" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const projection = yield* loadProjectionForCommand(
+        command,
+        [
+          "runs",
+          "runtimeRequests",
+          "providerSessions",
+          "providerThreads",
+          "contextTransfers",
+          "subagents",
+        ],
+        { turnItemTypes: [] },
+      );
+      const { thread } = projection;
+      if (thread.projectId !== command.expectedProjectId) {
+        return yield* reject("The thread's project changed. Refresh and try again.");
+      }
+      if (thread.projectId === command.targetProjectId) return;
+      if (thread.deletedAt !== null || thread.archivedAt !== null) {
+        return yield* reject("Only an unarchived thread can move to another project.");
+      }
+      if (
+        thread.worktreePath !== null ||
+        thread.lineage.parentThreadId !== null ||
+        thread.delegatedFrom !== undefined ||
+        thread.workflowRun !== undefined ||
+        thread.guestShare != null ||
+        thread.linkedPullRequest != null ||
+        thread.branchPullRequest != null ||
+        (thread.pullRequests?.length ?? 0) > 0 ||
+        projection.subagents.some(
+          (task) => task.childThreadId !== null || isOrchestrationV2WorkActive(task.status),
+        ) ||
+        projection.contextTransfers.some((transfer) => transfer.status === "pending")
+      ) {
+        return yield* reject(
+          "This thread has a workspace or relationship that prevents moving it.",
+        );
+      }
+      if (
+        threadHasUnfinishedWork(projection) ||
+        thread.limitRecovery != null ||
+        projection.providerThreads.some(
+          (providerThread) => (providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+        )
+      ) {
+        return yield* reject("Finish or stop the thread's pending work before moving it.");
+      }
+      if (yield* projectionStore.hasBoundSchedule(thread.id).pipe(mapDispatchError(command))) {
+        return yield* reject("Unbind this thread's scheduled tasks before moving it.");
+      }
+      const target = yield* projects.get(command.targetProjectId).pipe(mapDispatchError(command));
+      if (
+        Option.isNone(target) ||
+        target.value.deletedAt !== null ||
+        target.value.archivedAt != null
+      ) {
+        return yield* reject("The destination project is unavailable.");
+      }
+      const destination = yield* fileSystem.stat(target.value.workspaceRoot).pipe(Effect.option);
+      if (Option.isNone(destination) || destination.value.type !== "Directory") {
+        return yield* reject("The destination workspace directory is unavailable.");
+      }
+      for (const session of projection.providerSessions) {
+        if (session.status === "stopped" || session.status === "error") continue;
+        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+          return yield* reject("Finish or stop provider background work before moving the thread.");
+        }
+        if (!session.capabilities.sessions.supportsMultipleProviderThreadsPerSession) {
+          yield* dispatchProviderSessionDetach(
+            {
+              type: "provider-session.detach",
+              commandId: command.commandId,
+              threadId: thread.id,
+              providerSessionId: session.id,
+              reason: "Thread moved to another project.",
+            },
+            events,
+            effects,
+          );
+        }
+      }
+      const now = yield* DateTime.now;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          projectId: command.targetProjectId,
+          branch: null,
+          activeProviderThreadId: null,
+          workspaceMoveRunOrdinal: nextRunOrdinal(projection),
+          activeOrderKey: null,
+          pinOrderKey: null,
+          updatedAt: now,
+        },
+      });
+      yield* Ref.update(effects, (pending) => [
+        ...pending,
+        {
+          id: `effect:${command.commandId}:terminal.cleanup`,
+          commandId: command.commandId,
+          threadId: thread.id,
+          request: { type: "terminal.cleanup" },
+        },
+      ]);
+    },
+  );
 
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
   // A turn that recorded none is taken as unrestricted.
@@ -13173,6 +13299,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (
       state === null ||
+      state.run.ordinal < (projection.thread.workspaceMoveRunOrdinal ?? 0) ||
       state.run.workspacePreparation === undefined ||
       failureItem === undefined ||
       projection.thread.archivedAt !== null ||
@@ -14989,6 +15116,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} was not found.`,
         });
       }
+      if (
+        projection.thread.workspaceMoveRunOrdinal !== undefined &&
+        (targetCheckpoint.appRunOrdinal ?? 0) < projection.thread.workspaceMoveRunOrdinal
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This checkpoint belongs to the thread's previous workspace.",
+        });
+      }
       const worktreePath = projection.thread.worktreePath;
       const taskFolder =
         command.restoreFiles === false || worktreePath === null
@@ -16395,6 +16532,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
+        break;
+      case "thread.project.move":
+        yield* dispatchThreadProjectMove(command, events, effects);
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);

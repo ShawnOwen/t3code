@@ -13163,6 +13163,123 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
   );
 });
 
+it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
+  it.effect("preserves history and starts a different provider thread in the destination", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const source = ProjectId.make("move-thread-source");
+      const destination = ProjectId.make("move-thread-destination");
+      const sourceRoot = yield* fileSystem.makeTempDirectoryScoped();
+      const destinationRoot = yield* fileSystem.makeTempDirectoryScoped();
+      for (const [projectId, workspaceRoot] of [
+        [source, sourceRoot],
+        [destination, destinationRoot],
+      ] as const) {
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}-create`),
+          projectId,
+          title: projectId,
+          workspaceRoot,
+        });
+      }
+      const threadId = ThreadId.make("move-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("move-thread-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: source,
+        title: "History to keep",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const send = (text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(text),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: MessageId.make(text),
+          text,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+      const move = (suffix: string) =>
+        orchestrator.dispatch({
+          type: "thread.project.move",
+          commandId: CommandId.make(`move-thread-${suffix}`),
+          threadId,
+          expectedProjectId: source,
+          targetProjectId: destination,
+        });
+      yield* send("move-thread-before");
+      const busy = yield* move("busy").pipe(Effect.flip);
+      assert.match(String(busy.cause), /pending work/);
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const firstRun = before.runs[0]!;
+      const oldProviderThread = before.providerThreads.find(
+        (providerThread) => providerThread.id === firstRun.providerThreadId,
+      )!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("move-thread-completed"),
+        events: [
+          {
+            id: EventId.make("move-thread-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const applied = yield* move("apply");
+      const retried = yield* move("apply");
+      assert.equal(retried.sequence, applied.sequence);
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, destination);
+      const stale = yield* move("stale").pipe(Effect.flip);
+      assert.match(String(stale.cause), /project changed/);
+
+      // A late provider update may still arrive from the source session.
+      yield* eventSink.write({
+        commandId: CommandId.make("move-thread-late-provider"),
+        events: [
+          {
+            id: EventId.make("move-thread-late-provider-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: oldProviderThread,
+          },
+        ],
+      });
+      assert.isNull(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
+      );
+      yield* send("move-thread-after");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.thread.projectId, destination);
+      assert.equal(after.thread.id, threadId);
+      assert.equal(after.runs.length, 2);
+      assert.equal(after.messages[0]?.text, "move-thread-before");
+      assert.notEqual(after.runs[1]?.providerThreadId, firstRun.providerThreadId);
+      assert.equal(
+        after.checkpointScopes.find((scope) => scope.runId === after.runs[1]?.id)?.cwd,
+        destinationRoot,
+      );
+    }),
+  );
+});
+
 it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
   it.effect("carries snooze, settle and title state through the V2 shell projection", () =>
     Effect.gen(function* () {
