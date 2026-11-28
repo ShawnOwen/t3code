@@ -2255,7 +2255,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const openExtensions = (tabId: string) =>
     withWebContents("openExtensions", tabId, (wc) => {
       const parent = BrowserWindow.fromWebContents(wc) ?? BrowserWindow.getFocusedWindow();
-      if (parent) showPreviewExtensions(wc.session, parent, hostPlatform);
+      if (parent) showPreviewExtensions(wc, parent, hostPlatform);
     });
 
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {

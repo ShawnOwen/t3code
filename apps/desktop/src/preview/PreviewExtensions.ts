@@ -2,8 +2,9 @@
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Electron session storage uses native paths.
 import * as NodePath from "node:path";
-import { app, BrowserWindow, dialog, Menu, type Session } from "electron";
+import { app, BrowserWindow, dialog, Menu, type Session, type WebContents } from "electron";
 import Store from "electron-store";
+import { lastPassMenuItem } from "./LastPassFill.ts";
 
 const pickerPreferences = () =>
   new Store<{ lastDirectory: string }>({ name: "preview-extension-picker" });
@@ -47,7 +48,8 @@ function popupUrl(extension: Electron.Extension) {
   }
 }
 
-export function showPreviewExtensions(session: Session, parent: BrowserWindow, platform: string) {
+export function showPreviewExtensions(wc: WebContents, parent: BrowserWindow, platform: string) {
+  const session = wc.session;
   const saved = preferences(session);
   if (!saved) {
     void dialog.showMessageBox(parent, {
@@ -73,6 +75,8 @@ export function showPreviewExtensions(session: Session, parent: BrowserWindow, p
         : undefined;
 
   Menu.buildFromTemplate([
+    lastPassMenuItem(wc, parent),
+    { type: "separator" },
     {
       label: "Load extension folder…",
       click: () => {
