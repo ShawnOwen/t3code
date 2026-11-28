@@ -253,6 +253,11 @@ const setCaptureDrawn = DesktopIpc.makeIpcMethod({
     yield* manager.setCaptureDrawn(tabId, drawn);
   }),
 });
+const openExtensions = tabMethod(
+  IpcChannels.PREVIEW_OPEN_EXTENSIONS_CHANNEL,
+  "desktop.ipc.preview.openExtensions",
+  (manager, tabId) => manager.openExtensions(tabId),
+);
 const openDevTools = tabMethod(
   IpcChannels.PREVIEW_OPEN_DEVTOOLS_CHANNEL,
   "desktop.ipc.preview.openDevTools",
@@ -565,6 +570,7 @@ export const methods = [
   setAudioMuted,
   setShown,
   setCaptureDrawn,
+  openExtensions,
   openDevTools,
   clearCookies,
   clearCache,

@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   cancelPickElement: vi.fn(async (_tabId: string) => undefined),
   openPictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
   closePictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
+  openExtensions: vi.fn(async (_tabId: string) => undefined),
   pickElement: vi.fn(),
   addPreviewAnnotation: vi.fn(),
   addImage: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
     goBack: vi.fn(async () => undefined),
     goForward: vi.fn(async () => undefined),
     hardReload: vi.fn(async () => undefined),
+    openExtensions: mocks.openExtensions,
     openDevTools: vi.fn(async () => undefined),
     setColorScheme: vi.fn(async () => undefined),
     zoomIn: vi.fn(async () => undefined),
@@ -251,6 +253,13 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("opens the extensions menu for the current desktop tab", async () => {
+    setup();
+    await using _screen = await render(view());
+    await page.getByRole("button", { name: "Extensions", exact: true }).click();
+    expect(mocks.openExtensions).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID);
+  });
+
   it.each(["mailto:alice@example.com", "http://"])(
     "reports rejected address %s without navigating or recording it",
     async (address) => {

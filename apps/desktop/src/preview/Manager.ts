@@ -1,6 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
+import { showPreviewExtensions } from "./PreviewExtensions.ts";
 import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
@@ -2251,6 +2252,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
+  const openExtensions = (tabId: string) =>
+    withWebContents("openExtensions", tabId, (wc) => {
+      const parent = BrowserWindow.fromWebContents(wc) ?? BrowserWindow.getFocusedWindow();
+      if (parent) showPreviewExtensions(wc.session, parent, hostPlatform);
+    });
+
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {
     const wc = yield* requireWebContents(tabId);
     if (wc.isDevToolsOpened()) {
@@ -3716,6 +3723,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     hardReload,
     navigate,
     openPictureInPicture,
+    openExtensions,
     openDevTools,
     pickElement,
     updateAnnotationVoice,
@@ -3951,6 +3959,7 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
+    readonly openExtensions: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: (
       partitions?: ReadonlyArray<string>,
@@ -4114,6 +4123,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setAudioMuted: operations.setAudioMuted,
     setShown: operations.setShown,
     setCaptureDrawn: operations.setCaptureDrawn,
+    openExtensions: operations.openExtensions,
     openDevTools: operations.openDevTools,
     clearCookies: Effect.fn("PreviewManager.clearCookies")(function* (partitions) {
       yield* browserSession

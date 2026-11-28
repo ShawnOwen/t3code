@@ -1,3 +1,4 @@
+import { restorePreviewExtensions } from "./PreviewExtensions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
 import { BrowserWindow, session } from "electron";
@@ -707,6 +708,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       }).pipe(
         Effect.flatMap((browserSession) =>
           loadCertificateTrust(browserSession).pipe(
+            Effect.tap(() => Effect.promise(() => restorePreviewExtensions(browserSession))),
             Effect.map((trust) => {
               certificateTrust.set(browserSession, trust);
               const next = new Map(sessions);
