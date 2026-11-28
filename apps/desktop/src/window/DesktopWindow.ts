@@ -35,6 +35,7 @@ import {
   SNAP_SHOT_EVENT_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
+  WINDOW_DISPLAY_CHANGED_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
@@ -52,6 +53,7 @@ import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
+import { readWindowDisplay } from "./WindowDisplay.ts";
 
 const TITLEBAR_HEIGHT = 40;
 
@@ -890,8 +892,20 @@ export const make = Effect.gen(function* () {
       event.preventDefault();
       window.setTitle(environment.displayName);
     });
-    window.on("resize", scheduleBoundsPersist);
-    window.on("move", scheduleBoundsPersist);
+    let windowDisplay = readWindowDisplay(window);
+    const syncWindowDisplay = () => {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+      const display = readWindowDisplay(window);
+      if (display?.key === windowDisplay?.key && display?.label === windowDisplay?.label) return;
+      windowDisplay = display;
+      window.webContents.send(WINDOW_DISPLAY_CHANGED_CHANNEL, display);
+    };
+    const onWindowGeometryChange = () => {
+      scheduleBoundsPersist();
+      syncWindowDisplay();
+    };
+    window.on("resize", onWindowGeometryChange);
+    window.on("move", onWindowGeometryChange);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
     window.on("close", () => {
@@ -906,10 +920,12 @@ export const make = Effect.gen(function* () {
         else if (direction === "right" && history.canGoForward()) history.goForward();
       });
       window.on("enter-full-screen", () => {
+        syncWindowDisplay();
         window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
       });
       window.on("leave-full-screen", () => {
         syncMacosWindowButtons(window);
+        syncWindowDisplay();
         window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
       });
     }
@@ -1086,12 +1102,18 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
       },
     );
+    Electron.screen.on("display-added", syncWindowDisplay);
+    Electron.screen.on("display-removed", syncWindowDisplay);
+    Electron.screen.on("display-metrics-changed", syncWindowDisplay);
     loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
     window.on("closed", () => {
+      Electron.screen.removeListener("display-added", syncWindowDisplay);
+      Electron.screen.removeListener("display-removed", syncWindowDisplay);
+      Electron.screen.removeListener("display-metrics-changed", syncWindowDisplay);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();

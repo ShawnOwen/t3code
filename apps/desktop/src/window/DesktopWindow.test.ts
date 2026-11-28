@@ -26,6 +26,9 @@ vi.mock("electron", async (importOriginal) => ({
     })),
   },
   screen: {
+    on: vi.fn(),
+    removeListener: vi.fn(),
+    getDisplayMatching: vi.fn(),
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -47,9 +50,10 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { SNAP_SHOT_EVENT_CHANNEL, WINDOW_DISPLAY_CHANGED_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { identifyWindowDisplay } from "./WindowDisplay.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -507,6 +511,73 @@ const captureOne = DesktopSnapShotId.make("11111111-1111-4111-8111-111111111111"
 const captureTwo = DesktopSnapShotId.make("22222222-2222-4222-8222-222222222222");
 
 describe("DesktopWindow", () => {
+  it("keeps unique display presets stable when the OS assigns a different display ID", () => {
+    assert.deepStrictEqual(identifyWindowDisplay({ id: 7, label: "SAMSUNG" }, []), {
+      key: "label:SAMSUNG",
+      label: "SAMSUNG",
+    });
+    assert.deepStrictEqual(identifyWindowDisplay({ id: 29, label: "SAMSUNG" }, []), {
+      key: "label:SAMSUNG",
+      label: "SAMSUNG",
+    });
+  });
+
+  it("keeps displays with the same label distinct and omits invalid displays", () => {
+    const displays = [
+      { id: 7, label: "SAMSUNG" },
+      { id: 8, label: "SAMSUNG" },
+    ];
+    assert.deepStrictEqual(identifyWindowDisplay(displays[0]!, displays), {
+      key: "id:7",
+      label: "SAMSUNG",
+    });
+    assert.deepStrictEqual(identifyWindowDisplay(displays[1]!, displays), {
+      key: "id:8",
+      label: "SAMSUNG",
+    });
+    assert.isNull(identifyWindowDisplay({ id: -1, label: "" }, displays));
+  });
+
+  it.effect("publishes the new display when the window moves across displays", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+      const first = { id: 7, label: "SAMSUNG", bounds: fakeWindow.getBounds() } as Electron.Display;
+      const second = {
+        id: 8,
+        label: "Office",
+        bounds: { ...first.bounds, x: first.bounds.width },
+      } as Electron.Display;
+      using _getAllDisplays = vi
+        .spyOn(Electron.screen, "getAllDisplays")
+        .mockReturnValue([first, second]);
+      using _getDisplayMatching = vi
+        .spyOn(Electron.screen, "getDisplayMatching")
+        .mockImplementation(({ x }) => (x < second.bounds.x ? first : second));
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const move = fakeWindow.windowListeners.get("move");
+        if (!move) return yield* Effect.die("window move listener was not registered");
+        move();
+        fakeWindow.getBounds.mockReturnValue(second.bounds);
+        move();
+        move();
+
+        assert.deepEqual(
+          fakeWindow.send.mock.calls.filter(
+            ([channel]) => channel === WINDOW_DISPLAY_CHANGED_CHANNEL,
+          ),
+          [[WINDOW_DISPLAY_CHANGED_CHANNEL, { key: "label:Office", label: "Office" }]],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it("restores bounds only when the window fits within a connected display", () => {
     const persistedBounds = { x: 2040, y: 80, width: 1320, height: 880 };
     const displays = [

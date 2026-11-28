@@ -392,6 +392,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width inline page render chart dashboard artifact centered")],
   },
   {
+    id: "display-layout",
+    title: msg("New thread layout on this display"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    searchTerms: [msg("default monitor workspace right panel files browser width")],
+  },
+  {
     id: "thread-details-items",
     title: msg("Thread details"),
     to: "/settings/appearance",

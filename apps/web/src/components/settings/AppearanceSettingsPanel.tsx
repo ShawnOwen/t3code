@@ -21,6 +21,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+import { DISPLAY_LAYOUT_PERCENT, useDisplayLayout } from "../../hooks/useDisplayLayout";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -107,6 +108,7 @@ export function AppearanceSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const customThemes = useCustomThemes();
+  const { display, mode: displayLayoutMode, setMode: setDisplayLayoutMode } = useDisplayLayout();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -343,6 +345,52 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        {display ? (
+          <SettingsRow
+            {...searchableSetting("display-layout")}
+            description={gt(
+              "Start new threads on {displayName} with a right pane. Files uses {filesPercent}% and Browser uses {browserPercent}% of the workspace beside the thread list.",
+              {
+                displayName: display.label,
+                filesPercent: DISPLAY_LAYOUT_PERCENT.files,
+                browserPercent: DISPLAY_LAYOUT_PERCENT.browser,
+              },
+            )}
+            control={
+              <div className="w-full sm:w-40">
+                <Select
+                  value={displayLayoutMode ?? "off"}
+                  onValueChange={(value) => {
+                    if (value === "files" || value === "browser" || value === "off") {
+                      void setDisplayLayoutMode(value === "off" ? null : value)?.catch((error) => {
+                        console.error("Could not save display layout.", error);
+                      });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt("New thread layout on this display")}
+                  >
+                    <SelectValue>
+                      {displayLayoutMode === "files"
+                        ? gt("Files")
+                        : displayLayoutMode === "browser"
+                          ? gt("Browser")
+                          : gt("Off")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="off">{gt("Off")}</SelectItem>
+                    <SelectItem value="files">{gt("Files")}</SelectItem>
+                    <SelectItem value="browser">{gt("Browser")}</SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+            }
+          />
+        ) : null}
         <ThreadDetailsItemsRow />
         <SettingsRow
           {...searchableSetting("effort-display")}
