@@ -6242,7 +6242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: thread.id,
           request: { type: "terminal.cleanup" },
-        },
+        } satisfies PendingOrchestrationEffectV2,
       ]);
     },
   );
