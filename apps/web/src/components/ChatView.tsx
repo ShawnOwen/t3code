@@ -54,6 +54,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { DISPLAY_LAYOUT_PERCENT, useDisplayLayout } from "../hooks/useDisplayLayout";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
@@ -1171,6 +1172,7 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
+  const { display, mode: displayLayoutMode } = useDisplayLayout();
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
@@ -1210,6 +1212,15 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
   const renderedRightPanelSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
+  const displayLayoutSurfaceKind = renderedRightPanelSurface?.kind;
+  const rightPanelDefaultWidthFraction =
+    display && display.key === rightPanelState.displayLayoutKey
+      ? displayLayoutSurfaceKind === "preview"
+        ? DISPLAY_LAYOUT_PERCENT.browser / 100
+        : displayLayoutSurfaceKind === "files" || displayLayoutSurfaceKind === "file"
+          ? DISPLAY_LAYOUT_PERCENT.files / 100
+          : undefined
+      : undefined;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
@@ -2111,6 +2122,29 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes the persistent panel once for a draft when its native display and tab capabilities are known
+  useLayoutEffect(() => {
+    if (!activeThreadRef || !display || !isLocalDraftThread || embedded || !displayLayoutMode)
+      return;
+    if (displayLayoutMode === "files" && activeProjectRef && !activeProject) return;
+    const mode =
+      displayLayoutMode === "files" && activeProject !== null
+        ? "files"
+        : browserAvailable && canOperatePreview
+          ? "browser"
+          : null;
+    if (mode) useRightPanelStore.getState().applyDisplayLayout(activeThreadRef, display.key, mode);
+  }, [
+    activeProject,
+    activeProjectRef,
+    activeThreadRef,
+    browserAvailable,
+    canOperatePreview,
+    display,
+    displayLayoutMode,
+    embedded,
+    isLocalDraftThread,
+  ]);
   const shownPreviewMiniPlayer =
     activeThreadRef &&
     activePreviewMiniPlayer &&
@@ -4275,6 +4309,7 @@ export default function ChatView(props: ChatViewProps) {
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+          defaultWidthFraction={rightPanelDefaultWidthFraction}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}

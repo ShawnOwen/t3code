@@ -7630,6 +7630,8 @@
   "6287212fed0deec6": "Dopasuj do czatu",
   "dc8e85ea0364649c": "Dopasuj do czatu (domyślnie)",
   "81f3a196537bbee0": "Komfortowe (domyślnie)",
+  "eae7ee76595706bd": "Otwieraj nowe wątki na ekranie {displayName} z prawym panelem. Pliki zajmują {filesPercent}%, a Przeglądarka {browserPercent}% obszaru roboczego obok listy wątków.",
+  "8b46daf69c506aa5": "Układ nowych wątków na tym ekranie",
   "e79e5388f669495f": "Pokazuj poziom rozumowania w edytorze jako jego nazwę, na przykład Wysoki, albo jako paski.",
   "7f0365c7e4e8bcbf": "Przywróć domyślne wyświetlanie poziomu rozumowania",
   "14bf40f765172a50": "Wyświetlanie poziomu rozumowania",
@@ -11917,6 +11919,7 @@
   "d8d6cfd630cff22d": "czerwony zielony niebieski pomarańczowy dodania usunięcia zmiany liczby paleta daltonizm",
   "717e49895cfee1c7": "szeroki pełna szerokość kolumnowy układ wiadomości composer monitor",
   "9d5c7430a7ff76cf": "szeroko pełna szerokość w linii strona renderowanie wykres kokpit artefakt wyśrodkowany",
+  "e18adc7bd6555517": "domyślny monitor ekran obszar roboczy prawy panel pliki przeglądarka szerokość",
   "88365077fd80787b": "dostosuj pokaż ukryj panel karta środowisko edytor skrypty gałąź pull request zmiany gita serwery automatyzacje pochodzenie limity użycia 5 godzin tygodniowy limit tokeny okno kontekstowe",
   "d561f74efa5f3920": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
   "6113c17109ee0d57": "latex tex katex równania wzory markdown",
@@ -13177,5 +13180,10 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "47a1287e687fc71d": "Widok wątków (aktywny)",
+  "42b926e0785607db": "Widok wątków",
+  "3f0d83b200c1d946": "Brak nieprzeczytanych wątków",
+  "862fea90963b722b": "Od najnowszych",
+  "ee96298a2d03065d": "Tylko nieprzeczytane"
 }

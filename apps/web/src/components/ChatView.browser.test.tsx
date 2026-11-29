@@ -37,7 +37,7 @@ import stylesheet from "~/index.css?inline";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -56,7 +56,7 @@ import {
   threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -464,6 +464,72 @@ it("a new draft does not load its reserved thread before the server lists it", a
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
 });
+
+it.each([
+  { display: "configured", setting: "files", surface: "files" },
+  { display: "configured", setting: "browser", surface: "browser:new" },
+  { display: "unconfigured", setting: "files", surface: null },
+] as const)(
+  "opens $surface before the first prompt on the $display display with $setting selected",
+  async ({ display, setting, surface }) => {
+    using _environment = installFakeEnvironment([]);
+    const listen = () => () => {};
+    const getWindowDisplay = vi.fn(async () => ({ key: display, label: display }));
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowDisplay,
+      getLocalEnvironmentBootstraps: () => [],
+      getLocalEnvironmentBearerToken: async () => "layout-test-token",
+      getLocalEnvironmentEnabled: () => true,
+      getAppBranding: () => null,
+      getSystemLocale: () => null,
+      getWindowZoomFactor: () => 1,
+      onMenuAction: listen,
+      onNotificationBadgeClear: listen,
+      onQuitShortcut: listen,
+      onTrackpadScrollBegin: listen,
+      onTrackpadScrollEnd: listen,
+      preview: {
+        setForwardedShortcuts: async () => {},
+        onPortForwards: listen,
+        listPortForwards: async () => [],
+        sharesLoopback: async () => true,
+      },
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      displayLayouts: { configured: setting },
+    });
+    await page.viewport(1600, 900);
+    const draftId = DraftId.make(`draft-display-layout-${display}-${setting}`);
+    const threadId = ThreadId.make(`thread-display-layout-${display}-${setting}`);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, threadId);
+    const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    expect(getWindowDisplay).toHaveBeenCalled();
+    await expect
+      .poll(() => {
+        const panel = selectThreadRightPanelState(
+          useRightPanelStore.getState().byThreadKey,
+          threadRef,
+        );
+        return { open: panel.isOpen, active: panel.activeSurfaceId };
+      })
+      .toEqual({ open: surface !== null, active: surface });
+    const panel = () => document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]');
+    if (surface) await expect.poll(() => panel()?.offsetWidth ?? 0).toBeGreaterThan(360);
+    else expect(panel()).toBeNull();
+    expect(dispatchedCommands()).toEqual([]);
+  },
+);
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
   using _environment = installFakeEnvironment([]);

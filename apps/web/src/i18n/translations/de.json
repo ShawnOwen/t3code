@@ -7623,6 +7623,8 @@
   "6287212fed0deec6": "Wie Chat",
   "dc8e85ea0364649c": "Wie Chat (Standard)",
   "81f3a196537bbee0": "Komfortabel (Standard)",
+  "eae7ee76595706bd": "Öffne neue Threads auf {displayName} mit einem rechten Bereich. Dateien belegt {filesPercent} % und Browser {browserPercent} % des Arbeitsbereichs neben der Thread-Liste.",
+  "8b46daf69c506aa5": "Layout für neue Threads auf diesem Bildschirm",
   "e79e5388f669495f": "Den Denkaufwand im Eingabefeld als Namen, etwa Hoch, oder als Balken anzeigen.",
   "7f0365c7e4e8bcbf": "Anzeige des Aufwands auf Standard zurücksetzen",
   "14bf40f765172a50": "Aufwandsanzeige",
@@ -11910,6 +11912,7 @@
   "d8d6cfd630cff22d": "rot grün blau orange hinzufügungen löschungen änderungen anzahl palette farbenblind",
   "717e49895cfee1c7": "breit volle breite spalte layout nachrichten eingabefeld monitor",
   "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
+  "e18adc7bd6555517": "standard bildschirm monitor arbeitsbereich rechter bereich dateien browser breite",
   "88365077fd80787b": "anpassen anzeigen ausblenden panel karte umgebung editor skripte branch pull request git änderungen server automatisierungen herkunft nutzung limits 5 stunden wöchentlich kontingent tokens kontextfenster",
   "d561f74efa5f3920": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "6113c17109ee0d57": "latex tex katex gleichungen formeln markdown",
@@ -13169,5 +13172,10 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "47a1287e687fc71d": "Thread-Ansicht (aktiv)",
+  "42b926e0785607db": "Thread-Ansicht",
+  "3f0d83b200c1d946": "Keine ungelesenen Threads",
+  "862fea90963b722b": "Neueste zuerst",
+  "ee96298a2d03065d": "Nur ungelesene"
 }

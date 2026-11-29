@@ -7630,6 +7630,8 @@
   "6287212fed0deec6": "Match chat",
   "dc8e85ea0364649c": "Match chat (default)",
   "81f3a196537bbee0": "Comfortable (default)",
+  "eae7ee76595706bd": "Start new threads on {displayName} with a right pane. Files uses {filesPercent}% and Browser uses {browserPercent}% of the workspace beside the thread list.",
+  "8b46daf69c506aa5": "New thread layout on this display",
   "e79e5388f669495f": "Show reasoning effort in the composer as its name, such as High, or as bars.",
   "7f0365c7e4e8bcbf": "Reset effort display to default",
   "14bf40f765172a50": "Effort display",
@@ -11917,6 +11919,7 @@
   "d8d6cfd630cff22d": "red green blue orange additions deletions changes counts palette colorblind",
   "717e49895cfee1c7": "wide full width column layout messages composer monitor",
   "9d5c7430a7ff76cf": "wide full width inline page render chart dashboard artifact centered",
+  "e18adc7bd6555517": "default monitor workspace right panel files browser width",
   "88365077fd80787b": "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
   "d561f74efa5f3920": "reasoning effort thinking bars graph word label level composer",
   "6113c17109ee0d57": "latex tex katex equations formulas markdown",
@@ -13177,5 +13180,10 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "47a1287e687fc71d": "Thread view (active)",
+  "42b926e0785607db": "Thread view",
+  "3f0d83b200c1d946": "No unread threads",
+  "862fea90963b722b": "Most recent",
+  "ee96298a2d03065d": "Unread only"
 }

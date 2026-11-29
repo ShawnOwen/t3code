@@ -22,6 +22,14 @@ Turn on **Settings → Appearance → Render math** (per device) to render LaTeX
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
 - Copying a formula or exporting a table preserves the raw TeX. The composer keeps TeX source editable.
 
+## New thread layout on this display
+
+On desktop, move the window to the display you want to configure. In **Settings → Appearance**,
+choose **Files** or **Browser** under **New thread layout on this display**. Files uses 62% of the
+workspace beside the thread list and Browser uses 65%. A draft without a project opens Browser when
+available. You can still resize the divider for individual threads. Choose **Off** to turn off the
+default for future drafts on that display.
+
 ## Motion
 
 Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Appearance → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.

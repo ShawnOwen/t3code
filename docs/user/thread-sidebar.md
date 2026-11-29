@@ -23,6 +23,8 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 ## Sidebar layout and organization
 
+- **Thread view** (web and desktop): Use the sliders button beside the project picker to turn on **Most recent**, **Unread only**, or both. Most recent puts the latest messages and run activity first across the selected projects. Unread only uses the same unread state as the thread rows. Both choices are stored on this device. Use **Load more** when available to include older settled threads. Turn both off to return to your default sidebar layout and order.
+
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 - **Pin and reorder**: Pin a thread from its menu (on web and desktop, also from the pin button that appears when you hover or focus its card), or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).

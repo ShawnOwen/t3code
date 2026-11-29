@@ -7624,6 +7624,8 @@
   "6287212fed0deec6": "Igual que el chat",
   "dc8e85ea0364649c": "Igual que el chat (predeterminado)",
   "81f3a196537bbee0": "Cómodo (predeterminado)",
+  "eae7ee76595706bd": "Inicia los hilos nuevos en {displayName} con un panel derecho. Archivos ocupa el {filesPercent} % y Navegador el {browserPercent} % del espacio de trabajo junto a la lista de hilos.",
+  "8b46daf69c506aa5": "Diseño de los hilos nuevos en esta pantalla",
   "e79e5388f669495f": "Muestra el esfuerzo de razonamiento en el cuadro de mensaje por su nombre, como Alto, o con barras.",
   "7f0365c7e4e8bcbf": "Restablecer la visualización del esfuerzo al valor predeterminado",
   "14bf40f765172a50": "Visualización del esfuerzo",
@@ -11903,6 +11905,7 @@
   "d8d6cfd630cff22d": "rojo verde azul naranja adiciones eliminaciones cambios recuentos paleta daltonismo",
   "717e49895cfee1c7": "ancho ancho completo columna diseño mensajes cuadro mensaje compositor monitor",
   "9d5c7430a7ff76cf": "ancho ancho completo en línea página renderizar gráfico panel artefacto centrado",
+  "e18adc7bd6555517": "predeterminado monitor pantalla espacio de trabajo panel derecho archivos navegador ancho",
   "88365077fd80787b": "personalizar mostrar ocultar panel tarjeta entorno editor scripts rama pull request git cambios servidores automatizaciones linaje uso límites 5 horas semanal cuota tokens ventana de contexto",
   "d561f74efa5f3920": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
   "6113c17109ee0d57": "latex tex katex ecuaciones fórmulas markdown",
@@ -13164,5 +13167,10 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "47a1287e687fc71d": "Vista de hilos (activa)",
+  "42b926e0785607db": "Vista de hilos",
+  "3f0d83b200c1d946": "No hay hilos sin leer",
+  "862fea90963b722b": "Más recientes primero",
+  "ee96298a2d03065d": "Solo sin leer"
 }

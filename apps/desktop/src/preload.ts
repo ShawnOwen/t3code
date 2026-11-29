@@ -322,6 +322,29 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getWindowFullscreenState: () =>
     ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),
+  getWindowDisplay: () => ipcRenderer.invoke(IpcChannels.GET_WINDOW_DISPLAY_CHANNEL),
+  onWindowDisplayChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, display: unknown) => {
+      if (display === null) {
+        listener(null);
+        return;
+      }
+      if (
+        typeof display !== "object" ||
+        !("key" in display) ||
+        typeof display.key !== "string" ||
+        !("label" in display) ||
+        typeof display.label !== "string"
+      ) {
+        return;
+      }
+      listener({ key: display.key, label: display.label });
+    };
+    ipcRenderer.on(IpcChannels.WINDOW_DISPLAY_CHANGED_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.WINDOW_DISPLAY_CHANGED_CHANNEL, wrappedListener);
+    };
+  },
   onWindowFullscreenStateChange: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {
       if (typeof fullscreen !== "boolean") return;
