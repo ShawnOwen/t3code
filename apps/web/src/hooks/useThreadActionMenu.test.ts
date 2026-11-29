@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ThreadId,
   type ContextMenuItem,
@@ -20,6 +21,8 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  moveSupported: false,
+  projectWriteGranted: false,
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
   show: vi.fn<
@@ -45,12 +48,15 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
-    scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
+    state.granted.has(environmentId) &&
+    (scope === AuthOrchestrationOperateScope ||
+      (scope === AuthSettingsWriteScope && state.projectWriteGranted)),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsThreadProjectMove: () => state.moveSupported,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -58,10 +64,17 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
+    lineage: { parentThreadId: null },
     runtime: null,
     latestRun: state.latestRun,
   }),
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  useProjects: () => [
+    { id: "project", environmentId: "secondary" },
+    { id: "destination", environmentId: "secondary", title: "Destination", workspaceRoot: "/dest" },
+    { id: "remote", environmentId: "primary", title: "Remote", workspaceRoot: "/remote" },
+    { id: "archived", environmentId: "secondary", archivedAt: "2026-11-28T00:00:00Z" },
+    { id: "scratch", environmentId: "secondary", isScratch: true },
+  ],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
@@ -134,6 +147,7 @@ vi.mock("./useThreadActions", () => ({
         "confirmAndUnpinThread",
         "archiveThread",
         "deleteThread",
+        "moveThreadToProject",
       ].map((action) => [
         action,
         async () => {
@@ -164,6 +178,8 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.moveSupported = false;
+  state.projectWriteGranted = false;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -195,6 +211,42 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+});
+
+describe("thread menu project moves", () => {
+  it("offers only eligible projects on the thread's environment", async () => {
+    state.moveSupported = true;
+    state.projectWriteGranted = true;
+    state.granted.add("secondary");
+    const menu = createMenu().readMenu()!;
+    expect(menu.items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:destination", label: "Destination", detail: "/dest" },
+    ]);
+    await menu.run("move-to-project:remote");
+    expect(state.effects).toEqual([]);
+    await menu.run("move-to-project:destination");
+    expect(state.effects).toEqual(["moveThreadToProject"]);
+  });
+
+  it("hides moves when the connection cannot change project settings", () => {
+    state.moveSupported = true;
+    state.granted.add("secondary");
+    expect(
+      createMenu()
+        .readMenu()
+        ?.items.some((item) => item.id === "move-to-project"),
+    ).toBe(false);
+  });
+
+  it("hides moves when the host lacks the capability", () => {
+    state.granted.add("secondary");
+    state.projectWriteGranted = true;
+    expect(
+      createMenu()
+        .readMenu()
+        ?.items.some((item) => item.id === "move-to-project"),
+    ).toBe(false);
   });
 });
 

@@ -5,14 +5,23 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentProject,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -350,6 +359,65 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const stopThreadSession = useOrchestrationCommand(threadEnvironment.stopSession);
+  const moveThread = useOrchestrationCommand(threadEnvironment.moveToProject, {
+    reportFailure: false,
+  });
+
+  const moveThreadToProject = async (
+    target: ScopedThreadRef,
+    expectedProjectId: ProjectId,
+    destination: EnvironmentProject,
+  ) => {
+    if (!readEnvironmentScope(target.environmentId, AuthSettingsWriteScope)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not move thread")),
+          description: m(msg("This connection cannot change threads.")),
+        }),
+      );
+      return;
+    }
+    const api = readLocalApi();
+    if (!api) return;
+    const confirmed = await settlePromise(() =>
+      api.dialogs.confirm(
+        [
+          m(msg('Move thread to "{project}"?', { project: destination.title })),
+          destination.workspaceRoot,
+          m(
+            msg(
+              "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
+            ),
+          ),
+        ].join("\n"),
+      ),
+    );
+    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    const result = await moveThread({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        expectedProjectId,
+        targetProjectId: destination.id,
+      },
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: m(msg('Thread moved to "{project}"', { project: destination.title })),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not move thread")),
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    }
+  };
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
     reportFailure: false,
   });
@@ -1079,6 +1147,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    moveThreadToProject,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

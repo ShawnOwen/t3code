@@ -841,6 +841,74 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
   ),
 );
 
+it.effect("moves a thread through the owner MCP tool and reads back its project", () => {
+  const id = ThreadId.make("move-target");
+  const source = ProjectId.make("source-project");
+  const destination = ProjectId.make("destination-project");
+  let projectId = source;
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  const shell = () => ({
+    ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+    projectId,
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const move = (access: McpInvocationContext.McpClientCaller["access"]) =>
+      server
+        .callTool({
+          name: "t3_thread_move",
+          arguments: {
+            threadId: id,
+            expectedProjectId: source,
+            targetProjectId: destination,
+            clientRequestId: "move-request",
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const refused = yield* move("auto");
+    expect(declaredFailure(refused)).toMatchObject({ code: "capability_denied" });
+    expect(dispatched).toHaveLength(0);
+
+    const moved = yield* move("full-access");
+    expect(moved.isError).toBe(false);
+    expect(moved.structuredContent).toEqual({ threadId: id, projectId: destination, sequence: 8 });
+    expect(dispatched[0]).toMatchObject({
+      type: "thread.project.move",
+      threadId: id,
+      expectedProjectId: source,
+      targetProjectId: destination,
+    });
+
+    const retried = yield* move("full-access");
+    expect(retried.structuredContent).toEqual(moved.structuredContent);
+    expect(dispatched[1]).toEqual(dispatched[0]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell()),
+            getProjectThreadRecords: () =>
+              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell())),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                projectId = destination;
+                return { sequence: 8, storedEvents: [] };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("an MCP pin lands above every existing pin, as a client pin does", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   let targetPinnedAt: DateTime.Utc | null = null;

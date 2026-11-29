@@ -24,9 +24,10 @@ export function isScheduledFreshRun(
 
 /** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
 export function contextBoundaryOrdinal(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> &
+    Partial<Pick<OrchestrationV2ThreadProjection, "thread">>,
 ): number {
-  let boundary = 0;
+  let boundary = projection.thread?.workspaceMoveRunOrdinal ?? 0;
   for (const run of projection.runs) {
     if (
       run.freshContext === true &&
@@ -43,7 +44,8 @@ export function contextBoundaryOrdinal(
 
 /** Rows of runs from the latest context boundary on; all rows when nothing was cleared. */
 export function turnItemsSinceContextBoundary(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> &
+    Partial<Pick<OrchestrationV2ThreadProjection, "thread">>,
 ): { readonly boundary: number; readonly turnItems: OrchestrationV2ThreadProjection["turnItems"] } {
   const boundary = contextBoundaryOrdinal(projection);
   if (boundary === 0) return { boundary, turnItems: projection.turnItems };

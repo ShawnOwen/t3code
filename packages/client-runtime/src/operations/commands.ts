@@ -532,6 +532,20 @@ function simpleThreadCommand(
   );
 }
 
+export const moveThreadToProject = Effect.fn("EnvironmentCommands.moveThreadToProject")(
+  function* (input: {
+    readonly commandId?: CommandId;
+    readonly threadId: ThreadId;
+    readonly expectedProjectId: ProjectId;
+    readonly targetProjectId: ProjectId;
+  }) {
+    const commandId = yield* allocateCommandId(input);
+    return yield* resendAfterSocketLoss(
+      dispatch({ ...input, type: "thread.project.move", commandId }),
+    );
+  },
+);
+
 export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(function* (
   input: DeleteThreadInput,
 ) {

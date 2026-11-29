@@ -1,5 +1,5 @@
 import {
-  type CommandId,
+  CommandId,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -160,6 +160,46 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
         })),
       };
+    }),
+  ),
+  t3_thread_move: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const { threads, projection, scope } = yield* readThread(input.threadId);
+      const { thread } = projection;
+      const commandId =
+        input.clientRequestId === undefined
+          ? yield* newCommandId()
+          : CommandId.make(
+              [
+                "mcp",
+                scope.requestNamespace,
+                "thread-move",
+                thread.id,
+                input.expectedProjectId,
+                input.targetProjectId,
+                input.clientRequestId,
+              ]
+                .map((part) => encodeURIComponent(JSON.stringify(part)))
+                .join(":"),
+            );
+      yield* check;
+      const result = yield* threads
+        .dispatch({
+          type: "thread.project.move",
+          commandId,
+          threadId: thread.id,
+          expectedProjectId: input.expectedProjectId,
+          targetProjectId: input.targetProjectId,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      const moved = yield* threads.getThreadShell(thread.id).pipe(Effect.mapError(unavailable));
+      if (moved === null || moved.deletedAt !== null || moved.projectId !== input.targetProjectId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The thread is no longer assigned to the destination project.",
+        });
+      }
+      return { threadId: moved.id, projectId: moved.projectId, sequence: result.sequence };
     }),
   ),
   t3_thread_transfer: McpToolAccess.either(
