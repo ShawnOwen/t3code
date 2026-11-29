@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser } from "playwright-core";
 
@@ -36,6 +37,63 @@ const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launc
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+
+// Add an unread completion to the copied fixture. The original thread still
+// exercises the old-state migration and message rendering checks below.
+const secondThreadId = "launch-check-other";
+const secondThreadTitle = "Second thread";
+const completedAt = "2026-10-27T11:00:00.000Z";
+const runId = "launch-check-unread-run";
+{
+  using db = new NodeSqlite.DatabaseSync(NodePath.join(t3Home, "userdata/statev2.sqlite"));
+  db.prepare(
+    "UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.pinnedAt', ?) WHERE thread_id = 'launch-check-thread'",
+  ).run("2026-10-27T10:00:00.000Z");
+  const secondProjectId = "launch-check-second-project";
+  db.prepare(
+    `INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (?, 'Second project', ?, '[]', ?, ?)`,
+  ).run(secondProjectId, NodePath.join(home, "second-project"), completedAt, completedAt);
+  db.prepare(
+    `UPDATE orchestration_v2_projection_threads SET project_id = ?, updated_at = ?,
+      payload_json = json_set(payload_json, '$.projectId', ?, '$.lastVisitedAt', ?, '$.updatedAt', ?)
+      WHERE thread_id = ?`,
+  ).run(
+    secondProjectId,
+    completedAt,
+    secondProjectId,
+    "2026-10-27T10:30:00.000Z",
+    completedAt,
+    secondThreadId,
+  );
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json, provider_instance_id)
+      VALUES (?, ?, 1, 'codex', 'completed', ?, ?, ?, 'codex')`,
+  ).run(
+    runId,
+    secondThreadId,
+    completedAt,
+    completedAt,
+    JSON.stringify({
+      id: runId,
+      threadId: secondThreadId,
+      ordinal: 1,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      providerThreadId: null,
+      userMessageId: "launch-check-unread-message",
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: completedAt,
+      startedAt: completedAt,
+      completedAt,
+      checkpointId: null,
+      contextHandoffId: null,
+    }),
+  );
+}
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
@@ -67,7 +125,11 @@ const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
 let step = "launching the app";
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone smoke runner selects host profile isolation.
+const isolateMacProfile = values.app !== undefined && NodeOS.platform() === "darwin";
 try {
+  const childEnvironment = { ...process.env };
+  delete childEnvironment.ELECTRON_RUN_AS_NODE;
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -75,13 +137,16 @@ try {
       // Linux CI runners do not allow the Chromium sandbox's user namespaces.
       "--no-sandbox",
       "--remote-debugging-port=0",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]",
+      ...(isolateMacProfile ? ["--use-mock-keychain"] : []),
     ],
     {
       stdio: ["ignore", "inherit", "pipe"],
-      // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
-      // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
+      // Use a disposable Chromium profile for local unpackaged macOS runs.
+      // Packaged release checks use the CI runner's profile and login keychain.
       env: {
-        ...process.env,
+        ...childEnvironment,
+        ...(isolateMacProfile ? { HOME: home } : {}),
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
         T3CODE_HOME: t3Home,
@@ -99,6 +164,7 @@ try {
   if (!context) throw new Error("The app exposed no browser context over DevTools.");
   const page =
     context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
+  page.setDefaultTimeout(10_000);
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
@@ -106,6 +172,50 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    step = "checking Most recent and Unread only";
+    const view = page.getByRole("button", { name: /^Thread view/ });
+    const rows = page.locator("li[data-thread-item]");
+    await rows.first().filter({ hasText: THREAD_TITLE }).waitFor();
+    await view.click();
+    await page.getByRole("menuitemcheckbox", { name: "Most recent" }).click();
+    await rows.first().filter({ hasText: secondThreadTitle }).waitFor();
+    if (!(await thread.isVisible())) throw new Error("Most recent hid the older thread.");
+
+    const unread = page.getByRole("menuitemcheckbox", { name: "Unread only" });
+    if (!(await unread.isVisible())) await view.click();
+    await unread.click();
+    await thread.waitFor({ state: "hidden" });
+    const unreadThread = rows.filter({ hasText: secondThreadTitle });
+    await unreadThread.waitFor();
+
+    if (await unread.isVisible()) await page.keyboard.press("Escape");
+    step = "applying both filters within a single project";
+    const projects = page.getByLabel(/^Projects/);
+    await projects.click();
+    await page.getByRole("combobox", { name: "Search projects" }).fill("Launch Check");
+    await page.getByRole("option", { name: "Launch Check" }).click();
+    await page.getByText("No unread threads").waitFor();
+    await projects.click();
+    await page.getByRole("combobox", { name: "Search projects" }).fill("Second project");
+    await page.getByRole("option", { name: "Second project" }).click();
+    await unreadThread.waitFor();
+
+    step = "restoring both view preferences after reloading";
+    await page.reload();
+    await unreadThread.waitFor();
+    await view.click();
+    for (const name of ["Most recent", "Unread only"]) {
+      await page.getByRole("menuitemcheckbox", { name, checked: true }).waitFor();
+    }
+    NodeFS.mkdirSync(artifactsDir, { recursive: true });
+    await page.screenshot({ path: NodePath.join(artifactsDir, "sidebar-filters.png") });
+
+    await page.keyboard.press("Escape");
+    await unread.waitFor({ state: "hidden" });
+    step = "marking the unread thread read by opening it";
+    await unreadThread.locator("[data-sidebar-row]").press("Enter");
+    await page.waitForURL("**/launch-check-other");
+    await page.getByText("No unread threads").waitFor();
   } catch (error) {
     NodeFS.mkdirSync(artifactsDir, { recursive: true });
     await page
@@ -113,7 +223,9 @@ try {
       .catch(() => {});
     throw error;
   }
-  console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
+  console.log(
+    "Desktop launch check passed: the app opened the seeded thread and both sidebar filters passed.",
+  );
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
   NodeFS.mkdirSync(artifactsDir, { recursive: true });
