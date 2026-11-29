@@ -1,3 +1,8 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -24,9 +29,11 @@ import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
+  threadMoveProjects,
 } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -63,6 +70,7 @@ import {
   pendingDraftBranchNeedsRefs,
   resolvePendingDraftBranch,
 } from "../../state/pending-new-tasks-model";
+import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useBranches } from "../../state/queries";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import {
@@ -1060,6 +1068,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const moveThreadToProject = useAtomCommand(threadEnvironment.moveToProject, {
+    reportFailure: false,
+  });
+  const projects = useProjects();
+  const config = useEnvironmentServerConfig(thread.environmentId);
+  const canMoveThread = useEnvironmentScope(thread.environmentId, AuthSettingsWriteScope);
+  const moveProjects = useMemo(
+    () =>
+      canOperateThread &&
+      canMoveThread &&
+      config?.environment.capabilities.threadProjectMove === true
+        ? threadMoveProjects(thread, projects)
+        : [],
+    [
+      canOperateThread,
+      canMoveThread,
+      config?.environment.capabilities.threadProjectMove,
+      projects,
+      thread,
+    ],
+  );
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1075,6 +1104,21 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         m,
       ),
       { id: "mark-unread", title: gt("Mark unread"), image: "envelope.badge" },
+      ...(moveProjects.length > 0
+        ? [
+            {
+              id: "move-to-project",
+              title: gt("Move to project"),
+              image: "folder",
+              attributes: { disabled: !threadCanArchive(thread.runtime) },
+              subactions: moveProjects.map((project) => ({
+                id: `move-to-project:${project.id}`,
+                title: project.title,
+                subtitle: project.workspaceRoot,
+              })),
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canTurnIntoProject
         ? [
             {
@@ -1090,6 +1134,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       canTurnIntoProject,
       gt,
       m,
+      moveProjects,
       props.titleRegenerationSupported,
       thread.runtime,
       isRegeneratingTitle,
@@ -1207,6 +1252,40 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      const destination = moveProjects.find(
+        (project) => nativeEvent.event === `move-to-project:${project.id}`,
+      );
+      if (destination) {
+        Dialog.confirm({
+          title: gt('Move thread to "{project}"?', { project: destination.title }),
+          message: [
+            destination.workspaceRoot,
+            gt(
+              "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
+            ),
+          ].join("\n"),
+          confirmText: gt("Move thread"),
+          onConfirm: () => {
+            void moveThreadToProject({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                expectedProjectId: thread.projectId,
+                targetProjectId: destination.id,
+              },
+            }).then((result) => {
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                Dialog.alert(
+                  gt("Could not move thread"),
+                  errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                    gt("An error occurred."),
+                );
+              }
+            });
+          },
+        });
+        return;
+      }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -1288,6 +1367,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      moveProjects,
+      moveThreadToProject,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,

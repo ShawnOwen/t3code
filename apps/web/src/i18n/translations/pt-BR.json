@@ -12203,5 +12203,10 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "f83a8e1234105a07": "Move to project",
+  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
+  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
+  "c02df7d9079e09c0": "Thread moved to \"{project}\"",
+  "0c271911b4353bd1": "Could not move thread"
 }

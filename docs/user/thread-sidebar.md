@@ -160,6 +160,12 @@ Pinned threads stay above the folders, and Snoozed and Settled stay below them. 
 can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
 section is off. Each device keeps its own choice.
 
+## Move a thread to another project
+
+Open the thread menu and choose **Move to project**. Review the destination workspace before confirming. The thread keeps its link and history. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use.
+
+Move an idle, unarchived thread that uses the project root to another project in the same environment. Finish pending work and unbind scheduled tasks before moving. Threads tied to a worktree, pull request, guest share, or related thread require their existing workspace. Workspace files and old provider sessions stay in their original locations.
+
 ## Settle finished work
 
 Choose **Settle thread** from its menu to move finished work out of the active list

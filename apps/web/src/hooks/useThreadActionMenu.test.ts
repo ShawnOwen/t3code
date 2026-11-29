@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ThreadId,
   type ContextMenuItem,
@@ -20,6 +21,8 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  moveSupported: false,
+  projectWriteGranted: false,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -44,11 +47,14 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
-    scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
+    state.granted.has(environmentId) &&
+    (scope === AuthOrchestrationOperateScope ||
+      (scope === AuthSettingsWriteScope && state.projectWriteGranted)),
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsThreadProjectMove: () => state.moveSupported,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -56,10 +62,17 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
+    lineage: { parentThreadId: null },
     runtime: null,
     latestRun: null,
   }),
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  useProjects: () => [
+    { id: "project", environmentId: "secondary" },
+    { id: "destination", environmentId: "secondary", title: "Destination", workspaceRoot: "/dest" },
+    { id: "remote", environmentId: "primary", title: "Remote", workspaceRoot: "/remote" },
+    { id: "archived", environmentId: "secondary", archivedAt: "2026-11-28T00:00:00Z" },
+    { id: "scratch", environmentId: "secondary", isScratch: true },
+  ],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
@@ -132,6 +145,7 @@ vi.mock("./useThreadActions", () => ({
         "confirmAndUnpinThread",
         "archiveThread",
         "deleteThread",
+        "moveThreadToProject",
       ].map((action) => [
         action,
         async () => {
@@ -161,6 +175,8 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.moveSupported = false;
+  state.projectWriteGranted = false;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -192,5 +208,35 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+});
+
+describe("thread menu project moves", () => {
+  it("offers only eligible projects on the thread's environment", async () => {
+    state.moveSupported = true;
+    state.projectWriteGranted = true;
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("move-to-project:destination");
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:destination", label: "Destination", detail: "/dest" },
+    ]);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["moveThreadToProject"]);
+  });
+
+  it("hides moves when the connection cannot change project settings", () => {
+    state.moveSupported = true;
+    state.granted.add("secondary");
+    createMenu().openMenu(position);
+    expect(state.show.mock.calls[0]![0].some((item) => item.id === "move-to-project")).toBe(false);
+  });
+
+  it("hides moves when the host lacks the capability", () => {
+    state.granted.add("secondary");
+    state.projectWriteGranted = true;
+    createMenu().openMenu(position);
+    expect(state.show.mock.calls[0]![0].some((item) => item.id === "move-to-project")).toBe(false);
   });
 });

@@ -986,6 +986,32 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const threadMoveCommand = Command.make("move", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  from: Argument.String("from"),
+  to: Argument.String("to"),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Move an idle thread to a project in the same environment."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      flags,
+      Effect.fn("cli.thread.move")(function* (tools) {
+        const threadId = yield* decodeThreadId(flags.thread);
+        const from = yield* resolveProject(tools, flags.from);
+        const to = yield* resolveProject(tools, flags.to);
+        const result = yield* tools.call(
+          "t3_thread_move",
+          { threadId, expectedProjectId: from.id, targetProjectId: to.id },
+          Schema.Struct({ threadId: ThreadId, projectId: ProjectId, sequence: Schema.Number }),
+        );
+        yield* flags.json ? printJson(result) : Console.log(`Moved to ${to.title}.`);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -993,5 +1019,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadMoveCommand,
   ]),
 );
