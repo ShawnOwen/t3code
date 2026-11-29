@@ -157,6 +157,7 @@ export interface ThreadRightPanelState {
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
+  displayLayoutKey?: string;
 }
 
 export interface ThreadPanelVisibility {
@@ -166,6 +167,7 @@ export interface ThreadPanelVisibility {
 
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  applyDisplayLayout: (ref: ScopedThreadRef, displayKey: string, mode: "files" | "browser") => void;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
@@ -440,7 +442,8 @@ const updateThreadStateMap = (
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
     !next.dismissedDeviceSurfaceIds?.length &&
-    next.proactiveDiffTurnId === undefined
+    next.proactiveDiffTurnId === undefined &&
+    next.displayLayoutKey === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -740,6 +743,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   isOpen,
                   surfaces,
                   activeSurfaceId,
+                  ...(typeof validThreadState?.displayLayoutKey === "string"
+                    ? { displayLayoutKey: validThreadState.displayLayoutKey }
+                    : {}),
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
@@ -782,6 +788,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
+      applyDisplayLayout: (ref, displayKey, mode) => {
+        const threadKey = scopedThreadKey(ref);
+        const state = get();
+        if (state.byThreadKey[threadKey] || state.userActionRevisionByThreadKey[threadKey]) return;
+        const surface = mode === "files" ? singletonSurface("files") : browserSurface(null);
+        set(
+          automaticUpdate(state, threadKey, (current) =>
+            upsertSurface({ ...current, displayLayoutKey: displayKey }, surface),
+          ),
+        );
+      },
       pendingMaximizeThreadKey: null,
       requestMaximize: (ref) => set({ pendingMaximizeThreadKey: scopedThreadKey(ref) }),
       consumeMaximizeRequest: (ref) => {

@@ -41,6 +41,42 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("applies the display layout once, preserving manual panel choices and closes across reloads", async () => {
+    const store = useRightPanelStore.getState();
+    store.applyDisplayLayout(refA, "label:SAMSUNG", "files");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "files",
+      displayLayoutKey: "label:SAMSUNG",
+    });
+    store.open(refB, "diff");
+    store.applyDisplayLayout(refB, "label:SAMSUNG", "browser");
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.kind,
+    ).toBe("diff");
+    store.closeAllSurfaces(refA);
+
+    await reloadRightPanelStore();
+    useRightPanelStore.getState().applyDisplayLayout(refA, "label:SAMSUNG", "browser");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: false,
+      surfaces: [],
+      displayLayoutKey: "label:SAMSUNG",
+    });
+    useRightPanelStore.getState().removeThread(refA);
+    useRightPanelStore.getState().applyDisplayLayout(refA, "label:SAMSUNG", "browser");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:new",
+    });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

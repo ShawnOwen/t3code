@@ -1,6 +1,10 @@
+import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { DISPLAY_LAYOUT_PERCENT } from "./useDisplayLayout";
+import { usePreviewPanelInlineSize } from "./usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "./useResizableWidth";
 
 const STORAGE_KEY = "test:responsive-panel-width";
@@ -80,6 +84,80 @@ describe("useResizableWidth", () => {
     } finally {
       if (previous === null) localStorage.removeItem(STORAGE_KEY);
       else localStorage.setItem(STORAGE_KEY, previous);
+    }
+  });
+});
+
+const PRESET_STORAGE_KEY = "test:display-layout-panel-width";
+
+function PresetPanel({ mode }: { mode: keyof typeof DISPLAY_LAYOUT_PERCENT }) {
+  const { width, handlers, observeRow } = usePreviewPanelInlineSize({
+    widthStorageKey: PRESET_STORAGE_KEY,
+    defaultWidthFraction: DISPLAY_LAYOUT_PERCENT[mode] / 100,
+  });
+  return (
+    <aside
+      ref={observeRow}
+      style={
+        {
+          flexShrink: 0,
+          [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,
+          width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
+        } as CSSProperties
+      }
+    >
+      <div role="separator" style={{ width: 8, height: 40 }} {...handlers} />
+    </aside>
+  );
+}
+
+describe("display layout panel width", () => {
+  it("sizes Files and Browser from the workspace and retains a manually resized width", async () => {
+    await page.viewport(3008, 1662);
+    const previous = localStorage.getItem(PRESET_STORAGE_KEY);
+    localStorage.removeItem(PRESET_STORAGE_KEY);
+    const row = document.createElement("div");
+    row.style.cssText = "display: flex; justify-content: flex-end; width: 2748px";
+    try {
+      // This fixture needs actual layout and pointer handling, without a router or connected project.
+      await using screen = await render(<PresetPanel mode="files" />, {
+        container: row,
+        router: false,
+      });
+      const width = () => screen.getByRole("complementary").element().getBoundingClientRect().width;
+      expect(width()).toBe(1704);
+      await screen.rerender(<PresetPanel mode="browser" />);
+      expect(width()).toBe(1786);
+
+      row.style.width = "2380px";
+      await expect.poll(width).toBe(1547);
+      const handle = screen.getByRole("separator").element() as HTMLElement;
+      // Synthetic drag events have no active browser pointer to capture.
+      using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+      const pointer = { bubbles: true, pointerId: 1, button: 0 };
+      await act(() => {
+        handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 900 }));
+        handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 1000 }));
+      });
+      expect(width()).toBe(1447);
+      expect(localStorage.getItem(PRESET_STORAGE_KEY)).toBe("1447");
+
+      row.style.width = "1000px";
+      await expect.poll(width).toBe(640);
+      row.style.width = "2748px";
+      await expect.poll(width).toBe(1447);
+
+      await screen.unmount();
+      await using restored = await render(<PresetPanel mode="files" />, {
+        container: row,
+        router: false,
+      });
+      expect(restored.getByRole("complementary").element().getBoundingClientRect().width).toBe(
+        1447,
+      );
+    } finally {
+      if (previous === null) localStorage.removeItem(PRESET_STORAGE_KEY);
+      else localStorage.setItem(PRESET_STORAGE_KEY, previous);
     }
   });
 });
