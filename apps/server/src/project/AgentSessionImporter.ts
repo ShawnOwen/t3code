@@ -41,6 +41,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import type { CodexDesktopProjectSelection } from "./CodexDesktopSource.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const isProjectionStoreThreadNotFoundError = Schema.is(
@@ -194,6 +195,46 @@ function messageEvents(input: {
   ];
 }
 
+function desktopProvenanceEvent(input: {
+  readonly threadId: ThreadId;
+  readonly sourceThreadId: string;
+  readonly projectId: string;
+  readonly cwd: string;
+  readonly branch: string | null;
+  readonly at: DateTime.Utc;
+}): OrchestrationV2DomainEvent {
+  const id = `${IMPORT_EVENT_PREFIX}:codex-desktop-origin:${input.threadId}`;
+  const origin = [
+    `Codex Desktop project ${input.projectId}, session ${input.sourceThreadId}`,
+    `Original working directory ${input.cwd}`,
+    ...(input.branch === null ? [] : [`Original branch ${input.branch}`]),
+  ].join("\n");
+  return {
+    id: EventId.make(id),
+    type: "turn-item.updated",
+    threadId: input.threadId,
+    occurredAt: input.at,
+    payload: {
+      id: TurnItemId.make(id),
+      threadId: input.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: input.at,
+      completedAt: input.at,
+      updatedAt: input.at,
+      type: "system_notice",
+      message: origin,
+    },
+  };
+}
+
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -206,7 +247,9 @@ const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
-    input: AgentSessionImportInput,
+    input: AgentSessionImportInput & {
+      readonly project?: CodexDesktopProjectSelection;
+    },
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
@@ -240,13 +283,16 @@ const make = Effect.gen(function* () {
               return isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
             }),
           );
-    const runtimeRows = yield* runtimes
-      .list()
-      .pipe(
-        Effect.mapError(
-          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
-        ),
-      );
+    const runtimeRows =
+      input.project === undefined
+        ? yield* runtimes
+            .list()
+            .pipe(
+              Effect.mapError(
+                (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+              ),
+            )
+        : [];
     // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
     const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
       const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
@@ -262,7 +308,10 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes =
+      input.project === undefined
+        ? scanner.recentThreads(project.workspaceRoot, completedSources)
+        : scanner.codexDesktopThreads(input.project, project.workspaceRoot);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -275,7 +324,9 @@ const make = Effect.gen(function* () {
         }
         const source = outcome.source;
         const threadId = ThreadId.make(
-          `import:${source.providerInstanceId}:${source.providerSessionId}`,
+          input.project === undefined
+            ? `import:${source.providerInstanceId}:${source.providerSessionId}`
+            : `import:codex-desktop:${source.providerInstanceId}:${source.providerSessionId}`,
         );
         if (outcome._tag === "AlreadyImported") {
           importedThreadIds.add(threadId);
@@ -288,8 +339,9 @@ const make = Effect.gen(function* () {
           return;
         }
 
-        const imported = yield* Effect.gen(function* () {
+        const importThread = Effect.gen(function* () {
           const thread = outcome.thread;
+          const desktop = outcome.codexDesktop;
           if (
             thread.source === "claudeAgent" &&
             !CLAUDE_SESSION_ID_PATTERN.test(thread.providerSessionId)
@@ -320,9 +372,16 @@ const make = Effect.gen(function* () {
             },
             { onConflict: "ignore" },
           );
-          const existing = yield* Effect.option(
-            orchestrator.getThreadRecords(threadId, ["messages"]),
-          );
+          const records = orchestrator.getThreadRecords(threadId, ["messages"]);
+          const existing = yield* desktop === undefined
+            ? Effect.option(records)
+            : records.pipe(
+                Effect.asSome,
+                Effect.catchIf(
+                  (cause) => isProjectionStoreThreadNotFoundError(cause.cause),
+                  () => Effect.succeedNone,
+                ),
+              );
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
               return yield* new AgentSessionThreadProjectConflictError({
@@ -331,22 +390,34 @@ const make = Effect.gen(function* () {
                 actualProjectId: existing.value.thread.projectId,
               });
             }
-            if (existing.value.thread.historyOrigin !== "v1_import") {
+            if (
+              existing.value.thread.historyOrigin !== "v1_import" ||
+              existing.value.thread.deletedAt !== null
+            ) {
               return yield* new AgentSessionThreadModifiedError({ threadId });
             }
-            // A transcript can change after the import, so record it only when the
-            // thread already holds exactly its messages.
+            // Refresh a Desktop snapshot only while it is an untouched prefix.
+            // Native imports require exact equality before recording a source receipt.
             const stored = existing.value.messages;
-            if (
-              stored.length !== thread.messages.length ||
-              stored.some(
-                (message, index) =>
-                  message.role !== thread.messages[index]?.role ||
-                  message.text !== thread.messages[index]?.text,
-              )
-            ) {
-              return false;
+            const prefixMatches = stored.every(
+              (message, index) =>
+                message.role === thread.messages[index]?.role &&
+                message.text === thread.messages[index]?.text,
+            );
+            if (!prefixMatches) return false;
+            if (desktop !== undefined) {
+              const additions = thread.messages.slice(stored.length);
+              if (additions.length === 0) return null;
+              const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+              if (runs.length > 0 || thread.omittedMessageCount > 0) return false;
+              yield* eventSink.write({
+                events: additions.flatMap((message, index) =>
+                  messageEvents({ threadId, index: stored.length + index, message }),
+                ),
+              });
+              return true;
             }
+            if (stored.length !== thread.messages.length) return false;
             yield* persistRuntime;
             yield* runtimes.recordImportedTranscript({ threadId, source });
             importedThreadIds.add(threadId);
@@ -375,7 +446,7 @@ const make = Effect.gen(function* () {
             worktreePath: outcome.worktree?.path ?? null,
             linkedPullRequest: null,
             branchPullRequest: null,
-            activeProviderThreadId: providerThreadId,
+            activeProviderThreadId: desktop === undefined ? providerThreadId : null,
             historyOrigin: "v1_import",
             lineage: {
               parentThreadId: null,
@@ -385,7 +456,7 @@ const make = Effect.gen(function* () {
             forkedFrom: null,
             createdAt,
             updatedAt,
-            archivedAt: null,
+            archivedAt: desktop?.archivedAt ? dateTime(desktop.archivedAt) : null,
             settledOverride: "settled",
             settledAt: updatedAt,
             unsettledAt: null,
@@ -421,7 +492,7 @@ const make = Effect.gen(function* () {
           };
 
           const committed = yield* eventSink.write({
-            unlessNativeThreadOwned: providerThread,
+            ...(desktop === undefined ? { unlessNativeThreadOwned: providerThread } : {}),
             events: [
               {
                 id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
@@ -462,22 +533,42 @@ const make = Effect.gen(function* () {
               ...thread.messages.flatMap((message, index) =>
                 messageEvents({ threadId, index, message }),
               ),
-              {
-                id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
-                type: "provider-thread.updated",
-                threadId,
-                driver,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: updatedAt,
-                payload: providerThread,
-              },
+              ...(desktop === undefined
+                ? [
+                    {
+                      id: EventId.make(
+                        `${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`,
+                      ),
+                      type: "provider-thread.updated" as const,
+                      threadId,
+                      driver,
+                      providerInstanceId: thread.providerInstanceId,
+                      occurredAt: updatedAt,
+                      payload: providerThread,
+                    },
+                  ]
+                : [
+                    desktopProvenanceEvent({
+                      threadId,
+                      sourceThreadId: source.providerSessionId,
+                      ...desktop,
+                      at: createdAt,
+                    }),
+                  ]),
             ],
           });
           if (committed.length === 0) return null;
-          yield* persistRuntime;
-          yield* runtimes.recordImportedTranscript({ threadId, source });
+          if (desktop === undefined) {
+            yield* persistRuntime;
+            yield* runtimes.recordImportedTranscript({ threadId, source });
+          }
           return true;
-        }).pipe(
+        });
+        const imported = yield* (
+          input.project === undefined
+            ? importThread
+            : threadCommands.withLock(threadId, importThread)
+        ).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not import an agent session", {
               provider: outcome.thread.source,
@@ -596,7 +687,15 @@ const make = Effect.gen(function* () {
     return yield* commit(messages);
   });
 
-  return { importRecentAgentThreads, importNativeHistory };
+  return {
+    importRecentAgentThreads: (input: AgentSessionImportInput) => importRecentAgentThreads(input),
+    importDesktopAgentThreads: (
+      input: AgentSessionImportInput & {
+        readonly project: CodexDesktopProjectSelection;
+      },
+    ) => importRecentAgentThreads(input),
+    importNativeHistory,
+  };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

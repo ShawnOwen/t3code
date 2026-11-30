@@ -166,3 +166,28 @@ In an existing Codex thread, send `/feedback` with an optional description, for
 example `/feedback The agent stopped before finishing the tests`. This uploads
 the conversation and Codex logs to OpenAI. The returned thread ID can be shared
 with OpenAI support.
+
+## Import a Codex Desktop project
+
+Run this with T3 Code running on the machine that owns the Codex Desktop profile:
+
+```sh
+t3 project import-codex 'My project'
+t3 project import-codex 'My project' --apply
+```
+
+Use the project ID or an absolute project root if the name is ambiguous. The
+first command previews the workspace and session counts. The second reuses or
+registers a T3 project at each existing root and imports its conversation history.
+Both apps use the files at those paths, including any local edits. The import
+receipt reports skipped sessions and sessions that could not be assigned to a root.
+
+Imported conversations start a fresh Codex provider session in T3 when you send
+a message, with imported history included as context. Re-running the import can
+append newer source messages before the thread has a T3 turn. The import reads
+the local profile, including archived sessions when history is available. Long
+sessions keep the initial prompt and recent text. Attachments, tool activity,
+and ChatGPT-backed files and instructions require separate access.
+
+Full-access T3 clients can run the same workflow with
+`t3_codex_project_import`, passing `selector` and, to import, `apply: true`.
