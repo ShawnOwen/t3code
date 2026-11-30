@@ -34,6 +34,7 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { threadExportCommand } from "./threadExport.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -994,5 +995,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadExportCommand,
   ]),
 );

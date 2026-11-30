@@ -22,9 +22,17 @@ import { newCommandId } from "../../threadAccess.ts";
 
 export const ProjectImportProvider = Schema.Literals(["codex-desktop", "claude-code"]);
 
+const MAX_PROJECT_IMPORT_SESSION_IDS = 50;
+
 const selection = {
   environmentId: OrchestratorMcpEnvironmentTarget,
   selector: TrimmedNonEmptyString,
+  sessionIds: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_PROJECT_IMPORT_SESSION_IDS),
+    ),
+  ),
 };
 
 const shared = {
@@ -97,9 +105,15 @@ const importProject = Effect.fn("importProject")(function* <R>(
     readonly selector: string;
     readonly from: typeof ProjectImportProvider.Type;
     readonly apply?: boolean | undefined;
+    readonly sessionIds?: ReadonlyArray<string> | undefined;
   },
   check: Effect.Effect<unknown, OrchestratorMcpFailure, R>,
 ) {
+  if (input.sessionIds !== undefined && input.from !== "codex-desktop") {
+    return yield* requestFailure(
+      new Error("Session batches are supported for Codex Desktop projects."),
+    );
+  }
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const projects = yield* ProjectService.ProjectService;
   const importer = yield* AgentSessionImporter.AgentSessionImporter;
@@ -124,9 +138,31 @@ const importProject = Effect.fn("importProject")(function* <R>(
           }),
         };
   const source = selection.project;
-  const results = yield* Effect.forEach(source.roots, (workspaceRoot, index) =>
+  const selectedIds = input.sessionIds === undefined ? undefined : new Set(input.sessionIds);
+  const selectedSessions = source.sessions.filter(
+    (session) => selectedIds?.has(session.id) ?? true,
+  );
+  if (
+    selectedIds !== undefined &&
+    (selectedSessions.length !== selectedIds.size ||
+      selectedSessions.some((session) => session.workspaceRoot === null))
+  ) {
+    return yield* requestFailure(
+      new Error(
+        "Each requested session must belong to this project and have an assigned workspace.",
+      ),
+    );
+  }
+  const roots = source.roots.filter(
+    (root) =>
+      selectedIds === undefined ||
+      selectedSessions.some((session) => session.workspaceRoot === root),
+  );
+  const results = yield* Effect.forEach(roots, (workspaceRoot) =>
     Effect.gen(function* () {
-      const sessions = source.sessions.filter((session) => session.workspaceRoot === workspaceRoot);
+      const sessions = selectedSessions.filter(
+        (session) => session.workspaceRoot === workspaceRoot,
+      );
       const sessionCount = sessions.length;
       const found = yield* Effect.result(projects.getByWorkspaceRoot(workspaceRoot));
       if (found._tag === "Failure" || input.apply !== true) {
@@ -152,7 +188,10 @@ const importProject = Effect.fn("importProject")(function* <R>(
             .create({
               commandId,
               projectId: ProjectId.make(commandId),
-              title: source.roots.length > 1 ? `${source.name} (${index + 1})` : source.name,
+              title:
+                source.roots.length > 1
+                  ? `${source.name} (${source.roots.indexOf(workspaceRoot) + 1})`
+                  : source.name,
               workspaceRoot,
             })
             .pipe(
@@ -176,6 +215,7 @@ const importProject = Effect.fn("importProject")(function* <R>(
         selection.provider === "codex-desktop"
           ? importer.importDesktopAgentThreads({
               ...target,
+              sessionIds: selectedIds,
               project: {
                 ...selection.project,
                 sessions: selection.project.sessions
@@ -206,7 +246,7 @@ const importProject = Effect.fn("importProject")(function* <R>(
       : {}),
     title: source.name,
     applied: input.apply === true,
-    unassignedCount: source.sessions.filter((session) => session.workspaceRoot === null).length,
+    unassignedCount: selectedSessions.filter((session) => session.workspaceRoot === null).length,
     workspaces: results,
   };
 });

@@ -259,6 +259,7 @@ export class AgentSessionScanner extends Context.Service<
       project: CodexDesktopProjectSelection,
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      sessionIds?: ReadonlySet<string>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -2073,10 +2074,20 @@ export const make = Effect.gen(function* () {
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
     desktopProject?: CodexDesktopProjectSelection,
+    sessionIds?: ReadonlySet<string>,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot)) return Stream.empty;
+    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot)) {
+      return Stream.fromIterable(
+        (desktopProject?.sessions ?? [])
+          .filter(
+            (session) =>
+              session.workspaceRoot === workspaceRoot && (sessionIds?.has(session.id) ?? true),
+          )
+          .map(() => ({ _tag: "Skipped" }) satisfies AgentSessionRecentThread),
+      );
+    }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
@@ -2163,7 +2174,8 @@ export const make = Effect.gen(function* () {
 
     if (desktopProject !== undefined) {
       for (const session of desktopProject.sessions) {
-        if (session.workspaceRoot !== workspaceRoot) continue;
+        if (session.workspaceRoot !== workspaceRoot || !(sessionIds?.has(session.id) ?? true))
+          continue;
         const filePath = session.rolloutPath;
         const mtimeMs = DateTime.toEpochMillis(DateTime.makeUnsafe(session.updatedAt));
         eligibleTranscripts.push({
@@ -2428,6 +2440,8 @@ export const make = Effect.gen(function* () {
             if (candidate.source === "codex" && inheritedRecords === null) {
               return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
             }
+            if (desktopSession !== undefined)
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
             // Never recorded as imported, so charging them would starve real sessions every run.
             transcriptsRemaining += 1;
             return Option.none<AgentSessionRecentThread>();
@@ -2511,8 +2525,8 @@ export const make = Effect.gen(function* () {
     scan,
     recentThreads,
     codexDesktopProject,
-    codexDesktopThreads: (project, workspaceRoot, completedSources = []) =>
-      Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, project)),
+    codexDesktopThreads: (project, workspaceRoot, completedSources = [], sessionIds) =>
+      Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, project, sessionIds)),
   });
 });
 

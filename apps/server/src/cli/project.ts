@@ -496,6 +496,10 @@ const importProjectFlags = {
       "Codex project ID, exact name, or absolute root. For Claude Code, use an absolute root or session ID.",
     ),
   ),
+  sessionIds: Flag.String("session-ids").pipe(
+    Flag.withDescription("Import only these comma-separated Codex Desktop session IDs (up to 50)."),
+    Flag.optional,
+  ),
   apply: Flag.Boolean("apply").pipe(
     Flag.withDescription("Register the workspaces and import their session history."),
     Flag.withDefault(false),
@@ -507,6 +511,7 @@ const importProject = Effect.fn("project.import")(function* (
     readonly selector: string;
     readonly baseDir: Option.Option<string>;
     readonly apply: boolean;
+    readonly sessionIds: Option.Option<string>;
   },
   from?: "codex-desktop" | "claude-code",
 ) {
@@ -514,12 +519,20 @@ const importProject = Effect.fn("project.import")(function* (
     yield* Effect.promise(() =>
       Promise.all([import("./thread.ts"), import("../mcp/toolkits/projectImport/index.ts")]),
     );
+  const sessionIds = Option.map(flags.sessionIds, (value) =>
+    value.split(",").map((id) => id.trim()),
+  );
   const receipt = yield* withThreadTools(
     { baseDir: flags.baseDir, json: true },
     (tools) =>
       tools.call(
         from === undefined ? "t3_codex_project_import" : "t3_project_import",
-        { selector: flags.selector, apply: flags.apply, ...(from === undefined ? {} : { from }) },
+        {
+          selector: flags.selector,
+          apply: flags.apply,
+          ...(from === undefined ? {} : { from }),
+          ...(Option.isSome(sessionIds) ? { sessionIds: sessionIds.value } : {}),
+        },
         ProjectImportResult,
       ),
     "t3-project-import-cli",
