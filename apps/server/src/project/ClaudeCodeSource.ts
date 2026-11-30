@@ -18,7 +18,7 @@ import * as Stream from "effect/Stream";
 
 import type { AgentSessionRecentThread, AgentSessionThreadMessage } from "./AgentSessionScanner.ts";
 
-const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
+const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_BYTES = 128 * 1024;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;

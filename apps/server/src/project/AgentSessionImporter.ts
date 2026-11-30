@@ -277,6 +277,7 @@ const make = Effect.gen(function* () {
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput & {
       readonly project?: CodexDesktopProjectSelection;
+      readonly sessionIds?: ReadonlySet<string> | undefined;
       readonly selected?: SelectedAgentThreads;
     },
   ) {
@@ -341,7 +342,7 @@ const make = Effect.gen(function* () {
       input.selected?.threads ??
       (input.project === undefined
         ? scanner.recentThreads(project.workspaceRoot, completedSources)
-        : scanner.codexDesktopThreads(input.project, project.workspaceRoot));
+        : scanner.codexDesktopThreads(input.project, project.workspaceRoot, [], input.sessionIds));
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -762,6 +763,7 @@ const make = Effect.gen(function* () {
     importDesktopAgentThreads: (
       input: AgentSessionImportInput & {
         readonly project: CodexDesktopProjectSelection;
+        readonly sessionIds?: ReadonlySet<string> | undefined;
       },
     ) => importRecentAgentThreads(input),
     importNativeHistory,

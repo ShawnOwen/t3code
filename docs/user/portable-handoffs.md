@@ -46,3 +46,11 @@ attachments reserve 4,096 each for their references. Existing context is estimat
 activity when usage telemetry is unavailable. Known smaller windows still constrain the handoff.
 These are fallback estimates, not exact token counts. Image resolution, custom models, and hidden
 native context can differ, so the provider may still reject an input.
+
+## Export context to a local file
+
+Use `t3 thread export <thread-id> --output <new-file>` to save a bounded JSON
+snapshot with the thread's workspace and recent user and assistant messages.
+You can provide the file as history when starting a conversation in Codex or
+Claude. The file contains conversation text and may include private information.
+The export reports when history was omitted.

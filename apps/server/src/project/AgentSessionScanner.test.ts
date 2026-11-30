@@ -1487,6 +1487,61 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     );
   });
 
+  it.effect("imports a selected old Codex Desktop session without restarting the newest page", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* makeTempDir("t3code-desktop-home-");
+      const root = yield* makeTempDir("t3code-desktop-project-");
+      const codex = path.join(home, ".codex");
+      yield* fs.makeDirectory(codex);
+      const now = "2026-01-01T00:00:00.000Z";
+      const sessions = Array.from({ length: 101 }, (_, index) => ({
+        id: `session-${index}`,
+        title: `Session ${index}`,
+        cwd: root,
+        workspaceRoot: root,
+        membership: "explicit" as const,
+        rolloutPath: path.join(codex, `rollout-${index}.jsonl`),
+        paginated: true,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        branch: null,
+      }));
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(path.join(codex, "thread_history_1.sqlite"));
+        try {
+          db.exec(
+            "CREATE TABLE thread_items(thread_id TEXT, rollout_ordinal INTEGER, created_at_ms INTEGER, item_type TEXT, item_json TEXT)",
+          );
+          db.prepare("INSERT INTO thread_items VALUES (?, 0, ?, 'userMessage', ?)").run(
+            "session-100",
+            Date.parse(now),
+            encodeTranscriptRecord({
+              content: [{ type: "text", text: "Read only the selected session" }],
+            }),
+          );
+        } finally {
+          db.close();
+        }
+      });
+      const project = { id: "desktop-project", name: "Desktop project", roots: [root], sessions };
+      const outcomes = yield* Effect.gen(function* () {
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+        return yield* scanner
+          .codexDesktopThreads(project, root, [], new Set(["session-100"]))
+          .pipe(Stream.runCollect);
+      }).pipe(
+        Effect.provide(layerScannerTest({ claudeHomePath: home, codexHomePath: codex })),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      expect(Array.from(outcomes)).toMatchObject([
+        { _tag: "Importable", thread: { providerSessionId: "session-100" } },
+      ]);
+    }),
+  );
+
   describe("recentThreads", () => {
     it.effect("imports Codex conversations stored only as zstd-compressed rollouts", () =>
       Effect.gen(function* () {

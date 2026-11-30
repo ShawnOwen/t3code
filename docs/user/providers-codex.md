@@ -193,3 +193,8 @@ Full-access T3 clients can use `t3_project_import` with
 `from: "codex-desktop"`, `selector`, and optional `apply: true`.
 The existing `t3 project import-codex` command and `t3_codex_project_import`
 tool remain available.
+
+For a targeted backfill, pass up to 50 comma-separated Codex Desktop session
+IDs in `--session-ids`. Preview uses the same selection. Each session must
+belong to the selected source project and have a resolved workspace. The
+corresponding MCP option is `sessionIds`. Use the same IDs to retry a batch.
