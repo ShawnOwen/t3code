@@ -489,36 +489,55 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
-const importCodexDesktopCommand = Command.make("import-codex", {
+const importProjectFlags = {
   ...projectLocationFlags,
   selector: Argument.String("project").pipe(
-    Argument.withDescription("Codex Desktop project ID, exact name, or absolute project root."),
+    Argument.withDescription(
+      "Codex project ID, exact name, or absolute root. For Claude Code, use an absolute root or session ID.",
+    ),
   ),
   apply: Flag.Boolean("apply").pipe(
-    Flag.withDescription("Register the workspaces and import their Codex session history."),
+    Flag.withDescription("Register the workspaces and import their session history."),
     Flag.withDefault(false),
   ),
-}).pipe(
+};
+
+const importProject = Effect.fn("project.import")(function* (
+  flags: {
+    readonly selector: string;
+    readonly baseDir: Option.Option<string>;
+    readonly apply: boolean;
+  },
+  from?: "codex-desktop" | "claude-code",
+) {
+  const [{ withThreadTools, reportThreadErrors, printJson }, { ProjectImportResult }] =
+    yield* Effect.promise(() =>
+      Promise.all([import("./thread.ts"), import("../mcp/toolkits/projectImport/index.ts")]),
+    );
+  const receipt = yield* withThreadTools(
+    { baseDir: flags.baseDir, json: true },
+    (tools) =>
+      tools.call(
+        from === undefined ? "t3_codex_project_import" : "t3_project_import",
+        { selector: flags.selector, apply: flags.apply, ...(from === undefined ? {} : { from }) },
+        ProjectImportResult,
+      ),
+    "t3-project-import-cli",
+  ).pipe(reportThreadErrors);
+  yield* printJson(receipt);
+});
+
+const importCodexDesktopCommand = Command.make("import-codex", importProjectFlags).pipe(
   Command.withDescription("Preview or import a Codex Desktop project on the running T3 host."),
-  Command.withHandler(
-    Effect.fn("project.importCodexDesktop")(function* (flags) {
-      const [{ withThreadTools, reportThreadErrors, printJson }, { CodexDesktopImportResult }] =
-        yield* Effect.promise(() =>
-          Promise.all([import("./thread.ts"), import("../mcp/toolkits/codexDesktop/index.ts")]),
-        );
-      const receipt = yield* withThreadTools(
-        { baseDir: flags.baseDir, json: true },
-        (tools) =>
-          tools.call(
-            "t3_codex_project_import",
-            { selector: flags.selector, apply: flags.apply },
-            CodexDesktopImportResult,
-          ),
-        "t3-project-import-cli",
-      ).pipe(reportThreadErrors);
-      yield* printJson(receipt);
-    }),
-  ),
+  Command.withHandler((flags) => importProject(flags)),
+);
+
+const importProjectCommand = Command.make("import", {
+  ...importProjectFlags,
+  from: Flag.Literals("from", ["codex-desktop", "claude-code"] as const),
+}).pipe(
+  Command.withDescription("Preview or import a project from another coding agent."),
+  Command.withHandler(({ from, ...flags }) => importProject(flags, from)),
 );
 
 export const projectCommand = Command.make("project").pipe(
@@ -528,5 +547,6 @@ export const projectCommand = Command.make("project").pipe(
     projectRemoveCommand,
     projectRenameCommand,
     importCodexDesktopCommand,
+    importProjectCommand,
   ]),
 );
