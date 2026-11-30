@@ -209,7 +209,8 @@ export function readCodexDesktopProject(
       `SELECT id, ${columns.has("name") ? "COALESCE(NULLIF(name, ''), title) AS title" : "title"},
               cwd, rollout_path, git_branch, archived, archived_at, created_at, updated_at, source,
               ${columns.has("project_id") ? "project_id" : "NULL AS project_id"},
-              ${columns.has("history_mode") ? "history_mode" : "NULL AS history_mode"}
+              ${columns.has("history_mode") ? "history_mode" : "NULL AS history_mode"},
+              ${columns.has("originator") ? "originator" : "NULL AS originator"}
        FROM threads ORDER BY updated_at DESC, id`,
     );
     const sessions: CodexDesktopSession[] = [];
@@ -240,6 +241,9 @@ export function readCodexDesktopProject(
         if (typeof desktopAssignment.projectId === "string") continue;
         if (
           projectless.has(id) ||
+          // A T3 continuation can write into the same Codex home. Require an explicit
+          // Desktop assignment before treating it as another source session.
+          row.originator === "T3 Code" ||
           (typeof row.source === "string" && row.source.includes("subagent"))
         )
           continue;

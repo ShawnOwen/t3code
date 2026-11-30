@@ -41,7 +41,7 @@ it("merges migrated aliases, honors explicit membership, and preserves unresolve
         CREATE TABLE project_roots(project_id TEXT, path TEXT, position INTEGER);
         CREATE TABLE threads(id TEXT, title TEXT, cwd TEXT, rollout_path TEXT, git_branch TEXT,
           archived INTEGER, archived_at INTEGER, created_at INTEGER, updated_at INTEGER,
-          source TEXT, project_id TEXT);
+          source TEXT, project_id TEXT, originator TEXT);
         INSERT INTO projects VALUES ('canonical', 'Desktop project', 0), ('other', 'Desktop project', 1);
       `);
       const insertRoot = db.prepare("INSERT INTO project_roots VALUES (?, ?, ?)");
@@ -49,7 +49,7 @@ it("merges migrated aliases, honors explicit membership, and preserves unresolve
       insertRoot.run("canonical", secondary, 1);
       insertRoot.run("other", nested, 0);
       const insertThread = db.prepare(
-        "INSERT INTO threads VALUES (?, ?, ?, 'path', 'main', 1, 30, 10, 20, 'cli', ?)",
+        "INSERT INTO threads VALUES (?, ?, ?, 'path', 'main', 1, 30, 10, 20, 'cli', ?, NULL)",
       );
       insertThread.run("assigned", "Explicit", outside, null);
       insertThread.run("unresolved", "Unresolved", outside, null);
@@ -58,6 +58,8 @@ it("merges migrated aliases, honors explicit membership, and preserves unresolve
       insertThread.run("nested", "Other project root", nested, null);
       insertThread.run("native", "Native", secondary, "canonical");
       insertThread.run("projectless", "Projectless", primary, null);
+      insertThread.run("t3-continuation", "T3 continuation", primary, null);
+      db.exec("UPDATE threads SET originator = 'T3 Code' WHERE id = 't3-continuation'");
     } finally {
       db.close();
     }
