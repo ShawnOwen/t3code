@@ -208,6 +208,7 @@ interface AgentSessionTranscriptMetadata {
 }
 
 export interface AgentSessionThreadMessage {
+  readonly sourceItemId?: string;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;

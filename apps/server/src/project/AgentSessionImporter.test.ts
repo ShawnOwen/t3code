@@ -281,6 +281,7 @@ const makeImporter = Effect.fn(function* (
   return {
     run: importer.importRecentAgentThreads({ projectId }),
     importDesktopAgentThreads: importer.importDesktopAgentThreads,
+    importSelectedAgentThreads: importer.importSelectedAgentThreads,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -315,6 +316,8 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
     expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
       importedCount: 1,
       skippedCount: 0,
+      unchangedCount: 0,
+      divergedCount: 0,
     });
     const records = yield* projections.getThreadRecords(threadId, [
       "providerThreads",
@@ -336,17 +339,70 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
     expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
       importedCount: 0,
       skippedCount: 0,
+      unchangedCount: 1,
+      divergedCount: 0,
     });
     source.thread.messages.push({ role: "assistant", text: "Follow-up", createdAt: timestamp });
     expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
       importedCount: 1,
       skippedCount: 0,
+      unchangedCount: 0,
+      divergedCount: 0,
     });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Follow-up"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("keeps selected Claude profiles separate and reports a diverged source", () =>
+  Effect.gen(function* () {
+    const sessionId = "8b9ae2de-a765-4caa-99e7-ab24d9719bc6";
+    const base = candidate(CLAUDE_MODEL_SELECTION, sessionId, "claudeAgent");
+    const session = {
+      ...base,
+      thread: {
+        ...base.thread,
+        messages: base.thread.messages.map((message, index) => ({
+          ...message,
+          sourceItemId: index === 0 ? "source-message" : "source-response",
+        })),
+      },
+    };
+    const importer = yield* makeImporter([]);
+    const importProfile = (profileKey: string) =>
+      importer.importSelectedAgentThreads({
+        projectId,
+        expectedWorkspaceRoot: "/workspace/project",
+        source: { provider: "claude-code", profileKey, projectId: "workspace" },
+        origins: new Map([
+          [sessionId, { cwd: "/source/worktree", branch: null, archivedAt: null }],
+        ]),
+        threads: Stream.succeed(session),
+      });
+    expect(yield* importProfile("first")).toMatchObject({ importedCount: 1 });
+    expect(yield* importProfile("second")).toMatchObject({ importedCount: 1 });
+    expect(yield* importProfile("first")).toMatchObject({ importedCount: 0, unchangedCount: 1 });
+    session.thread.messages[0] = { ...session.thread.messages[0]!, text: "Rewritten" };
+    expect(yield* importProfile("first")).toMatchObject({
+      importedCount: 0,
+      skippedCount: 1,
+      divergedCount: 1,
+    });
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const records = yield* projections.getThreadRecords(
+      ThreadId.make(`import:claude-code:first:${sessionId}`),
+      ["providerThreads", "messages", "turnItems"],
+    );
+    expect(records.thread.activeProviderThreadId).toBeNull();
+    expect(records.providerThreads).toEqual([]);
+    expect(records.messages[0]?.text).toBe("Fix it");
+    expect(records.messages[0]?.id).toContain(":source:source-message");
+    expect(records.turnItems.find((item) => item.type === "system_notice")?.message).toContain(
+      "Original working directory /source/worktree",
+    );
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

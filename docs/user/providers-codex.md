@@ -172,8 +172,8 @@ with OpenAI support.
 Run this with T3 Code running on the machine that owns the Codex Desktop profile:
 
 ```sh
-t3 project import-codex 'My project'
-t3 project import-codex 'My project' --apply
+t3 project import --from codex-desktop 'My project'
+t3 project import --from codex-desktop 'My project' --apply
 ```
 
 Use the project ID or an absolute project root if the name is ambiguous. The
@@ -189,5 +189,7 @@ the local profile, including archived sessions when history is available. Long
 sessions keep the initial prompt and recent text. Attachments, tool activity,
 and ChatGPT-backed files and instructions require separate access.
 
-Full-access T3 clients can run the same workflow with
-`t3_codex_project_import`, passing `selector` and, to import, `apply: true`.
+Full-access T3 clients can use `t3_project_import` with
+`from: "codex-desktop"`, `selector`, and optional `apply: true`.
+The existing `t3 project import-codex` command and `t3_codex_project_import`
+tool remain available.
