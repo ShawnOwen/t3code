@@ -11,6 +11,7 @@ import {
   RunId,
   ThreadId,
   WS_METHODS,
+  type DesktopWindowDisplay,
   type IssueDetail,
   type IssueRef,
   type OrchestrationV2ProviderThread,
@@ -466,20 +467,47 @@ it("a new draft does not load its reserved thread before the server lists it", a
 });
 
 it.each([
-  { display: "configured", setting: "files", surface: "files" },
-  { display: "configured", setting: "browser", surface: "browser:new" },
-  { display: "unconfigured", setting: "files", surface: null },
+  { thread: "draft", display: "configured", setting: "files", surface: "files" },
+  { thread: "draft", display: "configured", setting: "browser", surface: "preview" },
+  { thread: "draft", display: "unconfigured", setting: "files", surface: null },
+  { thread: "scratch", display: "configured", setting: "files", surface: "preview" },
+  { thread: "empty", display: "configured", setting: "files", surface: "files" },
+  { thread: "started", display: "configured", setting: "files", surface: null },
 ] as const)(
-  "opens $surface before the first prompt on the $display display with $setting selected",
-  async ({ display, setting, surface }) => {
-    using _environment = installFakeEnvironment([]);
+  "applies the $setting display layout on the $display display for $thread threads",
+  async ({ thread, display, setting, surface }) => {
+    // Each case reconnects so the shared environment ID picks up this case's server config.
+    appAtomRegistry.reset();
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const name = `display-layout-${thread}-${display}-${setting}`;
+    const serverThread =
+      thread === "empty" || thread === "started"
+        ? threadWithHistory(name, thread === "empty" ? 0 : 1)
+        : null;
+    using _environment = installFakeEnvironment(
+      serverThread ? [serverThread] : [],
+      thread === "scratch" ? { scratchWorkspaceRoot: "/workspace/render" } : undefined,
+    );
     const listen = () => () => {};
     const getWindowDisplay = vi.fn(async () => ({ key: display, label: display }));
+    let updateDisplay: ((next: DesktopWindowDisplay | null) => void) | undefined;
     using _bridge = stubGlobal("desktopBridge", {
       getWindowDisplay,
+      onWindowDisplayChange: (listener: (next: DesktopWindowDisplay | null) => void) => {
+        updateDisplay = listener;
+        return () => {
+          updateDisplay = undefined;
+        };
+      },
       getLocalEnvironmentBootstraps: () => [],
       getLocalEnvironmentBearerToken: async () => "layout-test-token",
       getLocalEnvironmentEnabled: () => true,
+      getClientPlatform: () => "darwin",
+      getConnectionCatalog: async () => null,
+      setConnectionCatalog: async () => true,
       getAppBranding: () => null,
       getSystemLocale: () => null,
       getWindowZoomFactor: () => 1,
@@ -501,19 +529,27 @@ it.each([
       displayLayouts: { configured: setting },
     });
     await page.viewport(1600, 900);
-    const draftId = DraftId.make(`draft-display-layout-${display}-${setting}`);
-    const threadId = ThreadId.make(`thread-display-layout-${display}-${setting}`);
+    const draftId = DraftId.make(`draft-${name}`);
+    const threadId = serverThread?.id ?? ThreadId.make(`thread-${name}`);
     const threadRef = scopeThreadRef(ENVIRONMENT_ID, threadId);
-    const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
-    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId, { threadId });
-    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    if (!serverThread) {
+      useComposerDraftStore
+        .getState()
+        .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+          threadId,
+        });
+    }
+    const route = serverThread ? `/${ENVIRONMENT_ID}/${threadId}` : `/draft/${draftId}`;
+    const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
     await router.load();
     await using _app = await render(<AppRoot router={router} />, {
       // AppRoot brings its own router.
       router: false,
     });
     await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    if (thread !== "scratch") {
+      await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    }
     expect(getWindowDisplay).toHaveBeenCalled();
     await expect
       .poll(() => {
@@ -521,13 +557,38 @@ it.each([
           useRightPanelStore.getState().byThreadKey,
           threadRef,
         );
-        return { open: panel.isOpen, active: panel.activeSurfaceId };
+        const active = panel.surfaces.find((entry) => entry.id === panel.activeSurfaceId);
+        return { open: panel.isOpen, active: active?.kind ?? null };
       })
       .toEqual({ open: surface !== null, active: surface });
     const panel = () => document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]');
-    if (surface) await expect.poll(() => panel()?.offsetWidth ?? 0).toBeGreaterThan(360);
-    else expect(panel()).toBeNull();
-    expect(dispatchedCommands()).toEqual([]);
+    const width = () => panel()?.offsetWidth ?? 0;
+    const presetWidth = (fraction: number) => {
+      const workspaceWidth = panel()?.parentElement?.clientWidth ?? 0;
+      return Math.max(
+        360,
+        Math.min(
+          Math.round(workspaceWidth * fraction),
+          Math.floor(innerWidth * 0.7),
+          workspaceWidth - 360,
+        ),
+      );
+    };
+    if (surface) {
+      await expect.poll(() => width() - presetWidth(surface === "files" ? 0.62 : 0.65)).toBe(0);
+    } else {
+      expect(panel()).toBeNull();
+    }
+    if (thread === "started") {
+      // Opening a tab manually in an existing thread still uses the configured width.
+      await act(() => useRightPanelStore.getState().open(threadRef, "files"));
+      await expect.poll(() => width() - presetWidth(0.62)).toBe(0);
+
+      // Moving off the configured display keeps the open tab and uses the base width.
+      await act(() => updateDisplay?.({ key: "unconfigured", label: "unconfigured" }));
+      await expect.poll(width).toBe(540);
+    }
+    expect(dispatchedCommands().filter((command) => command.type !== "thread.visit")).toEqual([]);
   },
 );
 

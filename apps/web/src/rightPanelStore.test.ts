@@ -77,6 +77,43 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("recovers a persisted open layout whose Browser placeholder was lost", async () => {
+    useRightPanelStore.setState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: null,
+          surfaces: [],
+          displayLayoutKey: "label:SAMSUNG",
+        },
+      },
+    });
+    await reloadRightPanelStore();
+
+    const store = useRightPanelStore.getState();
+    store.applyDisplayLayout(refA, "label:SAMSUNG", "browser");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:new",
+      displayLayoutKey: "label:SAMSUNG",
+    });
+  });
+
+  it("applies a display layout to an open empty pane", () => {
+    const store = useRightPanelStore.getState();
+    store.show(refA);
+    store.applyDisplayLayout(refA, "label:SAMSUNG", "files");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "files",
+      displayLayoutKey: "label:SAMSUNG",
+    });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
@@ -1431,6 +1468,26 @@ describe("rightPanelStore", () => {
       isOpen: true,
       activeSurfaceId: "browser:tab-a",
       surfaces: [{ id: "browser:tab-a", kind: "preview", resourceId: "tab-a" }],
+    });
+  });
+
+  it("keeps a fresh Browser layout until a visible Browser session replaces it", () => {
+    const store = useRightPanelStore.getState();
+    store.applyDisplayLayout(refA, "label:SAMSUNG", "browser");
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const initial = panel();
+
+    store.reconcileBrowserSurfaces(refA, []);
+    expect.soft(panel()).toEqual(initial);
+    store.reconcileBrowserSurfaces(refA, ["background"], new Set(["background"]));
+    expect(panel()).toEqual(initial);
+
+    store.reconcileBrowserSurfaces(refA, ["background", "visible"], new Set(["background"]));
+    expect(panel()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:visible",
+      surfaces: [{ id: "browser:visible", kind: "preview", resourceId: "visible" }],
     });
   });
 

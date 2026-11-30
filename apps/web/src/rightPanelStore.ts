@@ -791,7 +791,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       applyDisplayLayout: (ref, displayKey, mode) => {
         const threadKey = scopedThreadKey(ref);
         const state = get();
-        if (state.byThreadKey[threadKey] || state.userActionRevisionByThreadKey[threadKey]) return;
+        const current = state.byThreadKey[threadKey];
+        if (
+          current
+            ? !current.isOpen || current.surfaces.length > 0
+            : state.userActionRevisionByThreadKey[threadKey]
+        ) {
+          return;
+        }
         const surface = mode === "files" ? singletonSurface("files") : browserSurface(null);
         set(
           automaticUpdate(state, threadKey, (current) =>
@@ -1284,10 +1291,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
             const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
+            const hasVisibleTab = tabIds.some((tabId) => !hiddenTabIds?.has(tabId));
             const kept = current.surfaces.filter(
               (surface) =>
                 surface.kind !== "preview" ||
-                (surface.id !== "browser:new" && validIds.has(surface.id)),
+                (surface.resourceId === null ? !hasVisibleTab : validIds.has(surface.id)),
             );
             const knownIds = new Set(kept.map((surface) => surface.id));
             const added = tabIds
