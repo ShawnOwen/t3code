@@ -240,6 +240,7 @@ const makeImporter = Effect.fn(function* (
           realScan === undefined
             ? Layer.mock(AgentSessionScanner.AgentSessionScanner)({
                 recentThreads: () => Stream.fromIterable(candidates),
+                codexDesktopThreads: () => Stream.fromIterable(candidates),
               })
             : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
           Layer.mock(ProjectService.ProjectService)({
@@ -279,10 +280,75 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    importDesktopAgentThreads: importer.importDesktopAgentThreads,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
 });
+
+it.effect("imports Desktop history in place and refreshes only newly appended messages", () =>
+  Effect.gen(function* () {
+    const source = {
+      ...candidate(CODEX_MODEL_SELECTION, "desktop-selection"),
+      codexDesktop: {
+        projectId: "desktop-project",
+        cwd: "/workspace/other-checkout",
+        archivedAt: timestamp,
+        branch: "original-branch",
+      },
+    };
+    const importer = yield* makeImporter([source]);
+    const input = {
+      projectId,
+      expectedWorkspaceRoot: "/workspace/project",
+      project: {
+        id: "desktop-project",
+        name: "Desktop Project",
+        roots: ["/workspace/project"],
+        sessions: [],
+      },
+    };
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(
+      `import:codex-desktop:${source.source.providerInstanceId}:${source.source.providerSessionId}`,
+    );
+    expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+    });
+    const records = yield* projections.getThreadRecords(threadId, [
+      "providerThreads",
+      "messages",
+      "turnItems",
+    ]);
+    expect(records.thread).toMatchObject({
+      projectId,
+      archivedAt: now,
+      historyOrigin: "v1_import",
+      worktreePath: null,
+      activeProviderThreadId: null,
+    });
+    expect(records.providerThreads).toEqual([]);
+    expect(records.turnItems.find((item) => item.type === "system_notice")?.message).toContain(
+      "Original working directory /workspace/other-checkout",
+    );
+    expect(records.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
+    expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    source.thread.messages.push({ role: "assistant", text: "Follow-up", createdAt: timestamp });
+    expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+    });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Follow-up"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
 
 it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",

@@ -50,6 +50,13 @@ import {
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
 
+import {
+  readCodexDesktopProject,
+  readCodexDesktopPaginatedHistory,
+  type CodexDesktopProjectSelection,
+  type CodexDesktopSession,
+} from "./CodexDesktopSource.ts";
+
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
 class TranscriptParseError extends Schema.TaggedError<TranscriptParseError>()(
@@ -225,6 +232,12 @@ export type AgentSessionRecentThread =
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+      readonly codexDesktop?: {
+        readonly projectId: string;
+        readonly cwd: string;
+        readonly archivedAt: string | null;
+        readonly branch: string | null;
+      };
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
@@ -235,6 +248,14 @@ export class AgentSessionScanner extends Context.Service<
   {
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
+      workspaceRoot: string,
+      completedSources?: ReadonlyArray<AgentSessionImportSource>,
+    ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    readonly codexDesktopProject: (
+      selector: string,
+    ) => Effect.Effect<CodexDesktopProjectSelection, AgentSessionScanError>;
+    readonly codexDesktopThreads: (
+      project: CodexDesktopProjectSelection,
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
@@ -915,6 +936,7 @@ export const make = Effect.gen(function* () {
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const baseDir = path.resolve(serverConfig.baseDir);
+  const realBaseDir = yield* fileSystem.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir));
   const worktreesDir = path.resolve(serverConfig.worktreesDir);
   const platform = yield* HostProcess.Platform;
   const isWindows = platform === "win32";
@@ -939,8 +961,10 @@ export const make = Effect.gen(function* () {
         normalizeForWorktreeMatch(ancestor, foldWorktreeCase),
       ),
     ) ||
-    normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
-      normalizeForWorktreeMatch(baseDir, foldWorktreeCase),
+    [baseDir, realBaseDir].some((directory) =>
+      normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
+        normalizeForWorktreeMatch(directory, foldWorktreeCase),
+      ),
     ) ||
     isT3ManagedWorktree(candidatePath, worktreesDir, foldWorktreeCase);
 
@@ -2047,6 +2071,7 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    desktopProject?: CodexDesktopProjectSelection,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2056,10 +2081,13 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+    if (
+      desktopProject === undefined &&
+      (cachedCandidates === null || cachedCandidates.metadataTruncated)
+    ) {
       cachedCandidates = yield* collectCandidates();
     }
-    const { candidates } = cachedCandidates;
+    const candidates = desktopProject === undefined ? (cachedCandidates?.candidates ?? []) : [];
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2100,8 +2128,15 @@ export const make = Effect.gen(function* () {
       return worktree;
     });
 
+    const desktopHome = path.join(homeDir, ".codex");
+    const desktopDirectory =
+      desktopProject === undefined
+        ? desktopHome
+        : yield* fileSystem.realPath(desktopHome).pipe(Effect.orElseSucceed(() => desktopHome));
+    const desktopProvider = ProviderInstanceId.make("codex");
     const eligibleTranscripts: Array<{
       readonly candidate: RawCandidate;
+      readonly desktopSession?: CodexDesktopSession;
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
@@ -2125,6 +2160,27 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    if (desktopProject !== undefined) {
+      for (const session of desktopProject.sessions) {
+        if (session.workspaceRoot !== workspaceRoot) continue;
+        const filePath = session.rolloutPath;
+        const mtimeMs = DateTime.toEpochMillis(DateTime.makeUnsafe(session.updatedAt));
+        eligibleTranscripts.push({
+          candidate: {
+            cwd: session.cwd,
+            source: "codex",
+            providerInstanceId: desktopProvider,
+            homePath: desktopHome,
+            threadCount: 1,
+            lastActiveAtMs: mtimeMs,
+            transcripts: [],
+          },
+          transcript: { filePath, mtimeMs },
+          desktopSession: session,
+        });
+      }
+    }
+
     eligibleTranscripts.sort((left, right) => {
       if (left.transcript.mtimeMs !== right.transcript.mtimeMs) {
         return right.transcript.mtimeMs - left.transcript.mtimeMs;
@@ -2141,6 +2197,23 @@ export const make = Effect.gen(function* () {
     let bytesRemaining = MAX_IMPORT_BYTES;
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
+    const safeDesktopRollout = Effect.fn("AgentSessionScanner.safeDesktopRollout")(function* (
+      filePath: string,
+    ) {
+      if (!path.isAbsolute(filePath)) return false;
+      const real = yield* fileSystem.realPath(filePath).pipe(Effect.option);
+      if (Option.isNone(real)) return false;
+      return ["sessions", "archived_sessions"].some((folder) => {
+        const relative = path.relative(path.join(desktopDirectory, folder), real.value);
+        return (
+          relative !== "" &&
+          relative !== ".." &&
+          !relative.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(relative) &&
+          CODEX_ROLLOUT_ID_PATTERN.test(real.value)
+        );
+      });
+    });
     const codexRolloutPath = (providerInstanceId: ProviderInstanceId, rolloutId: string) => {
       let paths = codexRolloutPaths.get(providerInstanceId);
       if (paths === undefined) {
@@ -2157,7 +2230,13 @@ export const make = Effect.gen(function* () {
         );
         codexRolloutPaths.set(providerInstanceId, paths);
       }
-      return paths.get(rolloutId);
+      return (
+        paths.get(rolloutId) ??
+        desktopProject?.sessions.find((session) => {
+          const matches = CODEX_ROLLOUT_ID_PATTERN.exec(session.rolloutPath);
+          return (matches?.[2] ?? matches?.[1]) === rolloutId;
+        })?.rolloutPath
+      );
     };
     // Reads the prefixes a rewound rollout inherits, oldest first. Without all of
     // them the rollout is imported on its own, as before.
@@ -2172,7 +2251,12 @@ export const make = Effect.gen(function* () {
         const filePath = visited.has(base.thread_id)
           ? undefined
           : codexRolloutPath(providerInstanceId, base.thread_id);
-        if (filePath === undefined || base.end_byte_offset > bytesRemaining) return null;
+        if (
+          filePath === undefined ||
+          base.end_byte_offset > bytesRemaining ||
+          (desktopProject !== undefined && !(yield* safeDesktopRollout(filePath)))
+        )
+          return null;
         visited.add(base.thread_id);
         const stats = yield* statOption(filePath);
         if (Option.isNone(stats) || stats.value.type !== "File") return null;
@@ -2192,12 +2276,71 @@ export const make = Effect.gen(function* () {
       return prefixes.flat();
     });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
-      Stream.mapEffect(({ candidate, transcript }) =>
+      Stream.mapEffect(({ candidate, transcript, desktopSession }) =>
         Effect.gen(function* () {
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
           if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+          }
+          if (desktopSession?.paginated && desktopProject !== undefined) {
+            const history = yield* Effect.try({
+              try: () =>
+                readCodexDesktopPaginatedHistory(
+                  desktopHome,
+                  desktopSession.id,
+                  MAX_IMPORTED_MESSAGES,
+                ),
+              catch: (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+            }).pipe(Effect.option);
+            if (
+              Option.isSome(history) &&
+              history.value !== undefined &&
+              history.value.messages.length > 0
+            ) {
+              if (transcriptsRemaining === 0)
+                return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              const stats = yield* statOption(history.value.databasePath);
+              if (Option.isNone(stats) || stats.value.type !== "File") {
+                return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              }
+              transcriptsRemaining -= 1;
+              const worktree =
+                path.isAbsolute(desktopSession.cwd) &&
+                (yield* belongsToRoot(path.resolve(desktopSession.cwd)))
+                  ? yield* rootWorktree(path.resolve(desktopSession.cwd))
+                  : null;
+              return Option.some<AgentSessionRecentThread>({
+                _tag: "Importable",
+                thread: {
+                  source: "codex",
+                  providerInstanceId: desktopProvider,
+                  providerSessionId: desktopSession.id,
+                  title: desktopSession.title.trim() || "Imported Codex Desktop session",
+                  model: null,
+                  createdAt: desktopSession.createdAt,
+                  updatedAt: desktopSession.updatedAt,
+                  messages: history.value.messages,
+                  omittedMessageCount: history.value.omittedMessageCount,
+                },
+                source: {
+                  ...transcriptIdentity(history.value.databasePath, stats.value),
+                  provider: "codex",
+                  providerInstanceId: desktopProvider,
+                  providerSessionId: desktopSession.id,
+                },
+                worktree,
+                codexDesktop: {
+                  projectId: desktopProject.id,
+                  cwd: desktopSession.cwd,
+                  archivedAt: desktopSession.archivedAt,
+                  branch: desktopSession.branch,
+                },
+              });
+            }
+          }
+          if (desktopSession !== undefined && !(yield* safeDesktopRollout(transcript.filePath))) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const stats = yield* statOption(transcript.filePath);
@@ -2239,10 +2382,16 @@ export const make = Effect.gen(function* () {
             projectCwd(snapshot.cwd.value, transcript.projectRoots).trim(),
             homeDir,
           );
-          if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
+          if (
+            desktopSession === undefined &&
+            (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd))))
+          ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          const worktree =
+            path.isAbsolute(expandedCwd) && (yield* belongsToRoot(path.resolve(expandedCwd)))
+              ? yield* rootWorktree(path.resolve(expandedCwd))
+              : null;
 
           const inheritedRecords =
             candidate.source === "codex"
@@ -2252,6 +2401,9 @@ export const make = Effect.gen(function* () {
                   snapshot.historyBytes,
                 )
               : null;
+          if (desktopSession !== undefined && inheritedRecords === null) {
+            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+          }
           const parsedThread = parseAgentSessionRecords(
             {
               source: candidate.source,
@@ -2282,6 +2434,12 @@ export const make = Effect.gen(function* () {
           if (parsedThread === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          if (
+            desktopSession !== undefined &&
+            parsedThread.providerSessionId !== desktopSession.id
+          ) {
+            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+          }
           let savedTitle: string | undefined;
           if (candidate.source === "codex") {
             const names =
@@ -2305,9 +2463,28 @@ export const make = Effect.gen(function* () {
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
             thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+              desktopSession !== undefined
+                ? {
+                    ...parsedThread,
+                    title: desktopSession.title || savedTitle || parsedThread.title,
+                    createdAt: desktopSession.createdAt,
+                    updatedAt: desktopSession.updatedAt,
+                  }
+                : savedTitle === undefined
+                  ? parsedThread
+                  : { ...parsedThread, title: savedTitle },
             source,
             worktree,
+            ...(desktopSession === undefined || desktopProject === undefined
+              ? {}
+              : {
+                  codexDesktop: {
+                    projectId: desktopProject.id,
+                    cwd: desktopSession.cwd,
+                    archivedAt: desktopSession.archivedAt,
+                    branch: desktopSession.branch,
+                  },
+                }),
           });
         }).pipe(importReadLock.withPermits(1)),
       ),
@@ -2321,7 +2498,21 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  const readDesktop = <A>(read: (home: string) => A) =>
+    Effect.try({
+      try: () => read(path.join(homeDir, ".codex")),
+      catch: (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+    });
+  const codexDesktopProject = Effect.fn("AgentSessionScanner.codexDesktopProject")(
+    (selector: string) => readDesktop((home) => readCodexDesktopProject(home, selector)),
+  );
+  return AgentSessionScanner.of({
+    scan,
+    recentThreads,
+    codexDesktopProject,
+    codexDesktopThreads: (project, workspaceRoot, completedSources = []) =>
+      Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, project)),
+  });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(
