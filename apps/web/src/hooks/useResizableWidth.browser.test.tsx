@@ -9,12 +9,12 @@ import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "./useResizableWidth
 
 const STORAGE_KEY = "test:responsive-panel-width";
 
-function Panel({ defaultWidth }: { defaultWidth: number }) {
+function Panel({ defaultWidth, maxWidth = 560 }: { defaultWidth: number; maxWidth?: number }) {
   const { width, setWidth, handlers } = useResizableWidth({
     storageKey: STORAGE_KEY,
     defaultWidth,
     minWidth: 160,
-    maxWidth: 560,
+    maxWidth,
     edge: "left",
   });
   return (
@@ -41,7 +41,11 @@ describe("useResizableWidth", () => {
       expect(screen.container.textContent).toBe("350");
 
       await screen.unmount();
-      await using restored = await render(<Panel defaultWidth={200} />, { router: false });
+      await using restored = await render(<Panel defaultWidth={200} maxWidth={300} />, {
+        router: false,
+      });
+      expect(restored.container.textContent).toBe("300");
+      await restored.rerender(<Panel defaultWidth={200} />);
       expect(restored.container.textContent).toBe("350");
     } finally {
       if (previous === null) localStorage.removeItem(STORAGE_KEY);

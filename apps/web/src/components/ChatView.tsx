@@ -849,6 +849,7 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const activeThreadHasStarted = threadHasStarted(activeThread);
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -1145,7 +1146,7 @@ export default function ChatView(props: ChatViewProps) {
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
   const displayLayoutSurfaceKind = renderedRightPanelSurface?.kind;
   const rightPanelDefaultWidthFraction =
-    display && display.key === rightPanelState.displayLayoutKey
+    displayLayoutMode !== null
       ? displayLayoutSurfaceKind === "preview"
         ? DISPLAY_LAYOUT_PERCENT.browser / 100
         : displayLayoutSurfaceKind === "files" || displayLayoutSurfaceKind === "file"
@@ -1311,7 +1312,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const composerModelSelectionApplies = draftModelSelectionApplies(
     { modelSelectionExplicit: composerModelSelectionExplicit },
-    threadHasStarted(activeThread),
+    activeThreadHasStarted,
   );
   const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
   const threadProvider =
@@ -2001,28 +2002,36 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes the persistent panel once for a draft when its native display and tab capabilities are known
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes the persistent panel for an unstarted thread once its display and available tabs are known
   useLayoutEffect(() => {
-    if (!activeThreadRef || !display || !isLocalDraftThread || embedded || !displayLayoutMode)
+    if (!activeThreadRef || !display || activeThreadHasStarted || embedded || !displayLayoutMode)
       return;
-    if (displayLayoutMode === "files" && activeProjectRef && !activeProject) return;
+    if (
+      displayLayoutMode === "files" &&
+      activeProjectRef &&
+      (!serverConfig || (!activeProject && !activeEnvironmentBootstrapComplete))
+    )
+      return;
     const mode =
-      displayLayoutMode === "files" && activeProject !== null
+      displayLayoutMode === "files" && activeProject !== null && !activeProjectIsScratch
         ? "files"
         : browserAvailable && canOperatePreview
           ? "browser"
           : null;
     if (mode) useRightPanelStore.getState().applyDisplayLayout(activeThreadRef, display.key, mode);
   }, [
+    activeEnvironmentBootstrapComplete,
     activeProject,
+    activeProjectIsScratch,
     activeProjectRef,
+    activeThreadHasStarted,
     activeThreadRef,
     browserAvailable,
     canOperatePreview,
     display,
     displayLayoutMode,
     embedded,
-    isLocalDraftThread,
+    serverConfig,
   ]);
   const shownPreviewMiniPlayer =
     activeThreadRef &&

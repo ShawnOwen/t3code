@@ -44,10 +44,13 @@ preference is saved separately on each device.
 ## New thread layout on this display
 
 On desktop, move the window to the display you want to configure. In **Settings → Appearance**,
-choose **Files** or **Browser** under **New thread layout on this display**. Files uses 62% of the
-workspace beside the thread list and Browser uses 65%. A draft without a project opens Browser when
-available. You can still resize the divider for individual threads. Choose **Off** to turn off the
-default for future drafts on that display.
+choose **Files** or **Browser** under **New thread layout on this display**. The selected tab opens
+before the first prompt. A **No project** thread opens Browser when available.
+
+On a display with a layout selected, Files uses 62% of the workspace beside the thread list
+and Browser uses 65%, including when you open either tab in an existing thread. Drag the
+divider to save a custom width for that thread. Choose **Off** to use the standard width
+and start future threads without the preset.
 
 ## Motion
 
