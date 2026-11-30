@@ -165,3 +165,24 @@ config directory and put the router's endpoint and credential variables in that
 instance's **Environment variables**. The router must run where the environment
 can reach it. Follow the [Claude Code Router instructions](https://github.com/musistudio/claude-code-router)
 for its installation and routing configuration.
+
+## Import a Claude Code project
+
+Run these commands against T3 Code on the machine that owns the Claude Code
+profile. Use the absolute project root or a Claude Code session ID.
+
+```sh
+t3 project import --from claude-code /absolute/path/to/project
+t3 project import --from claude-code /absolute/path/to/project --apply
+```
+
+Preview shows the workspace and eligible session count. Apply registers or
+reuses the workspace and imports conversation text. The next message starts a
+fresh Claude Code session with the imported context. The full-access
+`t3_project_import` MCP tool provides the same workflow with
+`from: "claude-code"`, `selector`, and optional `apply: true`.
+
+The source is the server's Claude Code profile, using `CLAUDE_CONFIG_DIR` when
+set and `~/.claude` otherwise. History import covers user and assistant text.
+The receipt reports unchanged sessions and source changes that could not be
+appended safely.
