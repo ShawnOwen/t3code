@@ -53,6 +53,8 @@ import * as ProjectService from "./ProjectService.ts";
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
 const now = DateTime.makeUnsafe(timestamp);
+// Claude Code profiles the mocked provider instance resumes sessions from.
+const ownedClaudeProfiles = new Set<string>();
 const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -241,6 +243,8 @@ const makeImporter = Effect.fn(function* (
             ? Layer.mock(AgentSessionScanner.AgentSessionScanner)({
                 recentThreads: () => Stream.fromIterable(candidates),
                 codexDesktopThreads: () => Stream.fromIterable(candidates),
+                ownsClaudeProfile: (_instance, profile) =>
+                  Effect.succeed(ownedClaudeProfiles.has(profile)),
               })
             : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
           Layer.mock(ProjectService.ProjectService)({
@@ -318,6 +322,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       skippedCount: 0,
       unchangedCount: 0,
       divergedCount: 0,
+      linkedCount: 0,
     });
     const records = yield* projections.getThreadRecords(threadId, [
       "providerThreads",
@@ -341,6 +346,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       skippedCount: 0,
       unchangedCount: 1,
       divergedCount: 0,
+      linkedCount: 0,
     });
     source.thread.messages.push({ role: "assistant", text: "Follow-up", createdAt: timestamp });
     expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
@@ -348,6 +354,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       skippedCount: 0,
       unchangedCount: 0,
       divergedCount: 0,
+      linkedCount: 0,
     });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
@@ -403,6 +410,197 @@ it.effect("keeps selected Claude profiles separate and reports a diverged source
     expect(records.turnItems.find((item) => item.type === "system_notice")?.message).toContain(
       "Original working directory /source/worktree",
     );
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+const LINKED_SESSION_ID = "4f1d8a52-2a9e-4f0c-9f43-5d3c1f7f8e21";
+
+const linkedSession = () => {
+  const base = candidate(CLAUDE_MODEL_SELECTION, LINKED_SESSION_ID, "claudeAgent");
+  return {
+    ...base,
+    thread: {
+      ...base.thread,
+      messages: base.thread.messages.map((message, index) => ({
+        ...message,
+        sourceItemId: `native-${index}`,
+      })) as Array<{
+        role: "user" | "assistant";
+        text: string;
+        createdAt: string;
+        sourceItemId: string;
+      }>,
+    },
+  };
+};
+
+const importLinked = (
+  importer: Effect.Success<ReturnType<typeof makeImporter>>,
+  session: ReturnType<typeof linkedSession>,
+  profileKey: string,
+) =>
+  importer.importSelectedAgentThreads({
+    projectId,
+    expectedWorkspaceRoot: "/workspace/project",
+    source: { provider: "claude-code", profileKey, projectId: "workspace" },
+    origins: new Map([
+      [LINKED_SESSION_ID, { cwd: "/workspace/project", branch: null, archivedAt: null }],
+    ]),
+    threads: Stream.succeed(session),
+  });
+
+it.effect("links a Claude Code import from the provider's own profile to its native session", () =>
+  Effect.gen(function* () {
+    ownedClaudeProfiles.clear();
+    ownedClaudeProfiles.add("/home/.claude");
+    const importer = yield* makeImporter([]);
+    const session = linkedSession();
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+    });
+    const threadId = ThreadId.make(
+      `import:claude-code:${encodeURIComponent("/home/.claude")}:${LINKED_SESSION_ID}`,
+    );
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const records = yield* projections.getThreadRecords(threadId, ["providerThreads", "turnItems"]);
+    expect(records.providerThreads).toHaveLength(1);
+    expect(records.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(LINKED_SESSION_ID);
+    expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
+    expect(records.turnItems.some((item) => item.type === "system_notice")).toBe(true);
+    const runtime =
+      yield* (yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository).getByThreadId({
+        threadId,
+      });
+    expect(Option.getOrUndefined(runtime)?.resumeCursor).toEqual({
+      threadId,
+      resume: LINKED_SESSION_ID,
+    });
+    ownedClaudeProfiles.clear();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("upgrades an earlier snapshot import to a linked thread", () =>
+  Effect.gen(function* () {
+    ownedClaudeProfiles.clear();
+    const importer = yield* makeImporter([]);
+    const session = linkedSession();
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+    });
+    const threadId = ThreadId.make(
+      `import:claude-code:${encodeURIComponent("/home/.claude")}:${LINKED_SESSION_ID}`,
+    );
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["providerThreads"])).providerThreads,
+    ).toEqual([]);
+    ownedClaudeProfiles.add("/home/.claude");
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 0,
+      linkedCount: 1,
+    });
+    const records = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    expect(records.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(LINKED_SESSION_ID);
+    expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      unchangedCount: 1,
+      linkedCount: 0,
+    });
+    ownedClaudeProfiles.clear();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("appends turns another app wrote to a linked session and skips T3's own run", () =>
+  Effect.gen(function* () {
+    ownedClaudeProfiles.clear();
+    ownedClaudeProfiles.add("/home/.claude");
+    const importer = yield* makeImporter([]);
+    const session = linkedSession();
+    yield* importLinked(importer, session, "/home/.claude");
+    const threadId = ThreadId.make(
+      `import:claude-code:${encodeURIComponent("/home/.claude")}:${LINKED_SESSION_ID}`,
+    );
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    const runStart = "2026-09-01T11:00:00.000Z";
+    const runEnd = "2026-09-01T11:05:00.000Z";
+    const run = (status: "running" | "completed") => ({
+      id: EventId.make(`${threadId}:run:${status}`),
+      type: "run.updated" as const,
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: RunId.make(`${threadId}:run`),
+        threadId,
+        ordinal: 1,
+        providerInstanceId: thread.providerInstanceId,
+        modelSelection: thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make(`${threadId}:prompt`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: DateTime.makeUnsafe(runStart),
+        startedAt: DateTime.makeUnsafe(runStart),
+        completedAt: status === "completed" ? DateTime.makeUnsafe(runEnd) : null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    // T3's run wrote its own turn into the shared transcript.
+    session.thread.messages.push(
+      {
+        role: "user",
+        text: "From T3",
+        createdAt: "2026-09-01T11:01:00.000Z",
+        sourceItemId: "t3-1",
+      },
+      {
+        role: "assistant",
+        text: "T3 answer",
+        createdAt: "2026-09-01T11:02:00.000Z",
+        sourceItemId: "t3-2",
+      },
+    );
+    yield* sink.write({ events: [run("running")] });
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      unchangedCount: 1,
+    });
+    yield* sink.write({ events: [run("completed")] });
+    // Then Claude Desktop resumed the same session.
+    session.thread.messages.push(
+      {
+        role: "user",
+        text: "From Desktop",
+        createdAt: "2026-09-01T12:00:00.000Z",
+        sourceItemId: "desk-1",
+      },
+      {
+        role: "assistant",
+        text: "Desktop answer",
+        createdAt: "2026-09-01T12:01:00.000Z",
+        sourceItemId: "desk-2",
+      },
+    );
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+      divergedCount: 0,
+    });
+    const texts = (yield* projections.getThreadRecords(threadId, ["messages"])).messages
+      .filter((message) => message.runId === null)
+      .map((message) => message.text);
+    expect(texts).toEqual(["Fix it", "Fixed", "From Desktop", "Desktop answer"]);
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      unchangedCount: 1,
+    });
+    // A rewritten source is reported rather than merged.
+    session.thread.messages[2] = { ...session.thread.messages[2]!, text: "Rewritten" };
+    session.thread.messages[0] = { ...session.thread.messages[0]!, text: "Rewritten" };
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      divergedCount: 1,
+    });
+    ownedClaudeProfiles.clear();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

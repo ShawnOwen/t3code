@@ -3980,3 +3980,21 @@ describe("parseAgentSessionTranscript", () => {
     ).toEqual(expected);
   });
 });
+
+it.effect("recognizes only the Claude profile a provider instance resumes from", () =>
+  Effect.gen(function* () {
+    const claudeHomePath = yield* makeTempDir("t3code-owned-claude-");
+    const otherProfile = yield* makeTempDir("t3code-other-claude-");
+    const codexHomePath = yield* makeTempDir("t3code-owned-codex-");
+    const owns = (instance: string, profile: string) =>
+      Effect.gen(function* () {
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+        return yield* scanner.ownsClaudeProfile(ProviderInstanceId.make(instance), profile);
+      }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })));
+    expect(yield* owns("claudeAgent", claudeHomePath)).toBe(true);
+    expect(yield* owns("claudeAgent", `${claudeHomePath}/.`)).toBe(true);
+    expect(yield* owns("claudeAgent", otherProfile)).toBe(false);
+    expect(yield* owns("codex", codexHomePath)).toBe(false);
+    expect(yield* owns("missing", claudeHomePath)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

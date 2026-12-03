@@ -261,6 +261,15 @@ export class AgentSessionScanner extends Context.Service<
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
       sessionIds?: ReadonlySet<string>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    /**
+     * Whether a Claude Code profile directory is the home this provider instance
+     * resumes sessions from. Only then can an imported session stay linked to its
+     * native transcript; any other profile is imported as a snapshot.
+     */
+    readonly ownsClaudeProfile: (
+      providerInstanceId: ProviderInstanceId,
+      profilePath: string,
+    ) => Effect.Effect<boolean>;
   }
 >()("t3/project/AgentSessionScanner") {}
 
@@ -2521,10 +2530,43 @@ export const make = Effect.gen(function* () {
   const codexDesktopProject = Effect.fn("AgentSessionScanner.codexDesktopProject")(
     (selector: string) => readDesktop((home) => readCodexDesktopProject(home, selector)),
   );
+  const ownsClaudeProfile = Effect.fn("AgentSessionScanner.ownsClaudeProfile")(
+    function* (providerInstanceId: ProviderInstanceId, profilePath: string) {
+      const settings = yield* serverSettings.getSettings;
+      const configured = Object.hasOwn(settings.providerInstances, providerInstanceId)
+        ? settings.providerInstances[providerInstanceId]
+        : undefined;
+      const instance =
+        configured ??
+        (providerInstanceId === ProviderInstanceId.make("claudeAgent")
+          ? { driver: ProviderDriverKind.make("claudeAgent") }
+          : undefined);
+      if (
+        instance === undefined ||
+        instance.driver !== "claudeAgent" ||
+        !resolveProviderInstanceEnabled(instance)
+      ) {
+        return false;
+      }
+      const config = decodeClaudeSettings(instance.config ?? {});
+      if (Option.isNone(config)) return false;
+      const environmentHome = instance.environment?.findLast(
+        (variable) => variable.name === "CLAUDE_CONFIG_DIR",
+      )?.value;
+      const homePath = resolveClaudeConfigDir(
+        config.value.homePath,
+        typeof environmentHome === "string" ? environmentHome : hostEnvironment.CLAUDE_CONFIG_DIR,
+      );
+      return (yield* directoryIdentity(homePath)) === (yield* directoryIdentity(profilePath));
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   return AgentSessionScanner.of({
     scan,
     recentThreads,
     codexDesktopProject,
+    ownsClaudeProfile,
     codexDesktopThreads: (project, workspaceRoot, completedSources = [], sessionIds) =>
       Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, project, sessionIds)),
   });
