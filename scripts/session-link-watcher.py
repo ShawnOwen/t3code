@@ -91,6 +91,8 @@ PERMANENT_ERRORS = (
     "has no readable absolute working directory",
     "A Claude Code project root must be a directory",
     "ENOENT: no such file or directory, realpath",
+    "No Codex Desktop project matches",
+    "Multiple Codex Desktop projects match",
 )
 PERMANENT = {"permanent": True}
 
@@ -124,8 +126,20 @@ def counts(result: dict) -> dict:
     return {key: sum(w.get(key, 0) for w in result.get("workspaces", [])) for key in keys}
 
 
+MIN_RETRY = 10.0
+MAX_RETRY = 600.0
+
+
+def back_off(retries: dict, key: str, now: float) -> float:
+    """Schedule the next attempt for a key, doubling the wait up to MAX_RETRY."""
+    delay = min(MAX_RETRY, max(MIN_RETRY, retries.get(key, {}).get("delay", 0) * 2))
+    retries[key] = {"at": now + delay, "delay": delay}
+    return delay
+
+
 def claude_pass(state: dict, settle: float) -> int:
     seen = state.setdefault("claude", {})
+    retries = state.setdefault("claudeRetry", {})
     changed = 0
     now = time.time()
     for path in CLAUDE_PROJECTS.glob("*/*.jsonl"):
@@ -138,17 +152,23 @@ def claude_pass(state: dict, settle: float) -> int:
         key = f"{path.parent.name}/{path.name}"  # one session ID can appear under two folders
         if seen.get(key) == stamp or now - stat.st_mtime < settle:
             continue
+        if retries.get(key, {}).get("at", 0) > now:
+            continue
         entrypoint, cwd = transcript_header(path)
         if entrypoint in SKIP_ENTRYPOINTS or not cwd or cwd.startswith(SKIP_CWD_PREFIXES):
             seen[key] = stamp
             continue
         result = import_into_t3("claude-code", session_id)
         if result is None:
-            continue  # retried next pass
+            back_off(retries, key, now)
+            continue
+        if result is not PERMANENT and counts(result)["deferredCount"] > 0:
+            # A T3 Code run is still writing to this session; try again after it.
+            log("claude-deferred", session=session_id, retryIn=back_off(retries, key, now))
+            continue
         # A session that cannot import is retried only after its transcript changes.
-        # One deferred behind a running T3 turn is retried on the next pass.
-        if result is PERMANENT or counts(result)["deferredCount"] == 0:
-            seen[key] = stamp
+        seen[key] = stamp
+        retries.pop(key, None)
         if result is PERMANENT:
             continue
         changed += 1
@@ -160,7 +180,9 @@ def codex_pass(state: dict, settle: float) -> int:
     if not CODEX_STATE.exists():
         return 0
     codex = state.setdefault("codex", {"since": 0})
-    cutoff_ms = int((time.time() - settle) * 1000)
+    pending = codex.setdefault("pending", {})
+    now = time.time()
+    cutoff_ms = int((now - settle) * 1000)
     try:
         db = sqlite3.connect(f"file:{CODEX_STATE}?mode=ro", uri=True, timeout=5)
         rows = db.execute(
@@ -177,18 +199,26 @@ def codex_pass(state: dict, settle: float) -> int:
     except sqlite3.Error as error:
         log("codex-read-error", error=str(error))
         return 0
-    changed = 0
-    newest = codex["since"]
+    # Every changed project is queued, so the cursor can move past it; a failing
+    # project waits in the queue without holding back the others.
     for project_id, updated in rows:
+        entry = pending.setdefault(project_id, {"updated": 0, "at": 0, "delay": 0})
+        entry["updated"] = max(entry["updated"], updated)
+    codex["since"] = max(codex["since"], cutoff_ms)
+    changed = 0
+    for project_id, entry in list(pending.items()):
+        if entry["at"] > now:
+            continue
         result = import_into_t3("codex-desktop", project_id)
         if result is None:
-            return changed  # keep the cursor so the project is retried
-        newest = max(newest, updated)
+            entry["delay"] = min(MAX_RETRY, max(MIN_RETRY, entry["delay"] * 2))
+            entry["at"] = now + entry["delay"]
+            continue
+        del pending[project_id]
         if result is PERMANENT:
             continue
         changed += 1
         log("codex-project", project=project_id, **counts(result))
-    codex["since"] = max(newest, codex["since"]) if rows else codex["since"]
     return changed
 
 

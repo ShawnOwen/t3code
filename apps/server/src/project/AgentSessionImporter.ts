@@ -338,21 +338,38 @@ const make = Effect.gen(function* () {
             ] as const,
           ],
     );
+    // Each turn written elsewhere follows the latest run that started before it.
+    const startedRuns = runs.flatMap((run) =>
+      run.startedAt === null
+        ? []
+        : [{ ordinal: run.ordinal, startedAt: DateTime.toEpochMillis(run.startedAt) }],
+    );
+    const runlessPlacement = new Map<string, number>();
     const additions = messages.flatMap((message, index) => {
       if (known.has(nativeIds[index]!)) return [];
       const at = Date.parse(message.createdAt);
       if (runWindows.some(([start, end]) => at >= start && at <= end)) return [];
-      return messageEvents({ threadId: input.threadId, index, message });
+      const events = messageEvents({ threadId: input.threadId, index, message });
+      const precedingRun = startedRuns.reduce<number | undefined>(
+        (latest, run) =>
+          run.startedAt <= at && (latest === undefined || run.ordinal > latest)
+            ? run.ordinal
+            : latest,
+        undefined,
+      );
+      if (precedingRun !== undefined) {
+        for (const event of events) {
+          if (event.type === "turn-item.updated") {
+            runlessPlacement.set(event.payload.id, precedingRun);
+          }
+        }
+      }
+      return events;
     });
     if (additions.length === 0 && linkedHere) return "unchanged" as const;
-    const lastRunOrdinal = runs.reduce<number | undefined>(
-      (latest, run) => (latest === undefined || run.ordinal > latest ? run.ordinal : latest),
-      undefined,
-    );
     const committed = yield* eventSink.write({
       ...(linkedHere ? {} : { unlessNativeThreadOwned: input.providerThread }),
-      // Turns written elsewhere after a run belong after that run's items.
-      ...(lastRunOrdinal === undefined ? {} : { runlessAfterRunOrdinal: lastRunOrdinal }),
+      ...(runlessPlacement.size === 0 ? {} : { runlessPlacement }),
       events: [...additions, ...(linkedHere ? [] : [input.providerThreadEvent])],
     });
     // Another T3 thread owns this native session: keep this thread a snapshot.

@@ -117,8 +117,8 @@ export interface EventSinkV2Shape {
     >;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
-    /** Place this batch's run-less turn items after the items of the run with this ordinal. */
-    readonly runlessAfterRunOrdinal?: number;
+    /** Place these run-less turn items, by ID, after the items of the run with that ordinal. */
+    readonly runlessPlacement?: ReadonlyMap<string, number>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
@@ -133,7 +133,7 @@ export interface EventSinkV2Shape {
     >;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
-    readonly runlessAfterRunOrdinal?: number;
+    readonly runlessPlacement?: ReadonlyMap<string, number>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
@@ -405,7 +405,7 @@ const layerBase: Layer.Layer<
 
     const normalizeEvents = (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      runlessAfterRunOrdinal?: number,
+      runlessPlacement?: ReadonlyMap<string, number>,
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -422,7 +422,7 @@ const layerBase: Layer.Layer<
                 .normalize(
                   event.payload,
                   event.payload.runId === null
-                    ? runlessAfterRunOrdinal
+                    ? runlessPlacement?.get(event.payload.id)
                     : runOrdinals.get(event.payload.runId),
                 )
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
@@ -530,7 +530,7 @@ const layerBase: Layer.Layer<
             input.guardPendingUserInputCancellations === true
               ? yield* guardUserInputCancellations(events)
               : events,
-            input.runlessAfterRunOrdinal,
+            input.runlessPlacement,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
