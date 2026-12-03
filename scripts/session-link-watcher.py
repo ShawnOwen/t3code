@@ -84,7 +84,14 @@ def transcript_header(path: Path) -> tuple[str | None, str | None]:
     return entrypoint, cwd
 
 
-TRANSIENT_ERRORS = ("ECONNREFUSED", "not running", "Could not reach", "timed out", "ETIMEDOUT")
+# Errors that stay until the session itself changes. Anything else, such as T3 Code
+# not running yet, is retried on the next pass.
+PERMANENT_ERRORS = (
+    "No interactive Claude Code sessions match",
+    "has no readable absolute working directory",
+    "A Claude Code project root must be a directory",
+    "ENOENT: no such file or directory, realpath",
+)
 PERMANENT = {"permanent": True}
 
 
@@ -100,9 +107,9 @@ def import_into_t3(provider: str, selector: str) -> dict | None:
         return None
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip()[-400:]
-        transient = any(token in error for token in TRANSIENT_ERRORS)
-        log("import-error", provider=provider, selector=selector, error=error, retry=transient)
-        return None if transient else PERMANENT
+        permanent = any(token in error for token in PERMANENT_ERRORS)
+        log("import-error", provider=provider, selector=selector, error=error, retry=not permanent)
+        return PERMANENT if permanent else None
     try:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -111,7 +118,9 @@ def import_into_t3(provider: str, selector: str) -> dict | None:
 
 
 def counts(result: dict) -> dict:
-    keys = ("importedCount", "linkedCount", "unchangedCount", "divergedCount", "skippedCount")
+    keys = (
+        "importedCount", "linkedCount", "deferredCount", "unchangedCount", "divergedCount", "skippedCount",
+    )
     return {key: sum(w.get(key, 0) for w in result.get("workspaces", [])) for key in keys}
 
 
@@ -137,7 +146,9 @@ def claude_pass(state: dict, settle: float) -> int:
         if result is None:
             continue  # retried next pass
         # A session that cannot import is retried only after its transcript changes.
-        seen[key] = stamp
+        # One deferred behind a running T3 turn is retried on the next pass.
+        if result is PERMANENT or counts(result)["deferredCount"] == 0:
+            seen[key] = stamp
         if result is PERMANENT:
             continue
         changed += 1

@@ -76,6 +76,11 @@ it.effect(
         NodePath.join(bucket, `${T3_SESSION}.jsonl`),
         '{"entrypoint":"t3-code"}\n',
       );
+      // A Desktop session later resumed in T3 is still a Desktop session.
+      NodeFS.writeFileSync(
+        NodePath.join(bucket, `${ROOT_SESSION}.jsonl`),
+        '{"entrypoint":"claude-desktop"}\n{"entrypoint":"t3-code"}\n',
+      );
 
       git(root, "init");
       git(
