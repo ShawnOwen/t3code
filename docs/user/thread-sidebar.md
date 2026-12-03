@@ -23,7 +23,8 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 ## Sidebar layout and organization
 
-- **Thread view** (web and desktop): Use the sliders button beside the project picker to turn on **Most recent**, **Unread only**, or both. Most recent puts the latest messages and run activity first across the selected projects. Unread only uses the same unread state as the thread rows. Both choices are stored on this device. Use **Load more** when available to include older settled threads. Turn both off to return to your default sidebar layout and order.
+- **Thread view** (web and desktop): Use the sliders beside the project picker to choose **Needs approval** or **Unread only**. **Needs approval** shows threads with an outstanding approval, including a delegated approval shown on its parent. Choose **Most recent** to sort the current view by activity. Turn off the filter to show all threads in the selected projects. Your choices are stored on this device.
+- **Mobile**: Choose **Needs approval** from the thread list filters. Select **All** to clear it.
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.

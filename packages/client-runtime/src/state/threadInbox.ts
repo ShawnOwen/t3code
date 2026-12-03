@@ -14,6 +14,12 @@ type WorkingThreadInput = Pick<
   | "runtime"
 >;
 
+export function threadNeedsApproval(
+  thread: Pick<EnvironmentThreadShell, "hasPendingApprovals" | "pendingSubagentRequest">,
+): boolean {
+  return thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
+}
+
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
