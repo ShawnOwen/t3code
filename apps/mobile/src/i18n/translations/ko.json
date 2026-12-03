@@ -5757,5 +5757,7 @@
   "f83a8e1234105a07": "Move to project",
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-  "24b1927fc2e8a7a9": "Move thread"
+  "24b1927fc2e8a7a9": "Move thread",
+  "26a61e5dc71c86e7": "이 보기에 승인이 필요한 스레드가 없습니다",
+  "2a1010cf60339c66": "다른 스레드를 보려면 ‘승인 필요’를 끄세요."
 }

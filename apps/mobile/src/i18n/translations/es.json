@@ -5773,5 +5773,7 @@
   "f83a8e1234105a07": "Move to project",
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-  "24b1927fc2e8a7a9": "Move thread"
+  "24b1927fc2e8a7a9": "Move thread",
+  "26a61e5dc71c86e7": "Ningún hilo de esta vista necesita aprobación",
+  "2a1010cf60339c66": "Desactiva «Necesita aprobación» para ver otros hilos."
 }

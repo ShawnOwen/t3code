@@ -731,6 +731,14 @@ export function HomeScreen(props: HomeScreenProps) {
         })}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
+    ) : props.approvalOnly ? (
+      <EmptyState
+        title={gt("No threads need approval in this view")}
+        detail={gt("Turn off Needs approval to see other threads.")}
+        actionLabel={gt("Clear filter")}
+        onAction={() => props.onApprovalChange(false)}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
     ) : hasSearchQuery ? (
       <EmptyState
         title={gt("No results")}
