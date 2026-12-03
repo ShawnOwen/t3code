@@ -196,11 +196,11 @@ session from any other profile is still imported as a snapshot, and its next
 message starts a fresh session with the imported context.
 
 Importing a linked session again appends turns written in another app, each
-placed after the T3 Code run that came before it. Turns written by T3 Code's own runs are already in
-the thread and are not repeated. While a T3 Code run is in progress, the import
-is deferred and counted under `deferredCount`; import again once the run ends.
-If the source transcript was rewritten, the receipt counts it under
-`divergedCount` and the thread is left as it is.
+placed after the T3 Code run that came before it. Turns written by T3 Code's
+own runs are already in the thread and are not repeated. While a T3 Code run
+is in progress, the import is deferred and counted under `deferredCount`;
+import again once the run ends. If the source transcript was rewritten, the
+receipt counts it under `divergedCount` and the thread is left as it is.
 
 The receipt reports `importedCount` for new threads and appended turns,
 `linkedCount` for snapshot threads that became linked, `deferredCount`,

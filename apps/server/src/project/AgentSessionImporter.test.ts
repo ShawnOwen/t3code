@@ -630,25 +630,25 @@ it.effect("appends turns another app wrote to a linked session and skips T3's ow
     const { thread } = yield* projections.getThreadRecords(threadId, []);
     const runStart = "2026-09-01T11:00:00.000Z";
     const runEnd = "2026-09-01T11:05:00.000Z";
-    const run = (status: "running" | "completed") => ({
-      id: EventId.make(`${threadId}:run:${status}`),
+    const run = (status: "running" | "completed", ordinal = 1, start = runStart, end = runEnd) => ({
+      id: EventId.make(`${threadId}:run:${ordinal}:${status}`),
       type: "run.updated" as const,
       threadId,
       occurredAt: now,
       payload: {
-        id: RunId.make(`${threadId}:run`),
+        id: RunId.make(ordinal === 1 ? `${threadId}:run` : `${threadId}:run:${ordinal}`),
         threadId,
-        ordinal: 1,
+        ordinal,
         providerInstanceId: thread.providerInstanceId,
         modelSelection: thread.modelSelection,
         providerThreadId: null,
-        userMessageId: MessageId.make(`${threadId}:prompt`),
+        userMessageId: MessageId.make(`${threadId}:prompt:${ordinal}`),
         rootNodeId: null,
         activeAttemptId: null,
         status,
-        requestedAt: DateTime.makeUnsafe(runStart),
-        startedAt: DateTime.makeUnsafe(runStart),
-        completedAt: status === "completed" ? DateTime.makeUnsafe(runEnd) : null,
+        requestedAt: DateTime.makeUnsafe(start),
+        startedAt: DateTime.makeUnsafe(start),
+        completedAt: status === "completed" ? DateTime.makeUnsafe(end) : null,
         checkpointId: null,
         contextHandoffId: null,
       },
@@ -744,6 +744,53 @@ it.effect("appends turns another app wrote to a linked session and skips T3's ow
     expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
       unchangedCount: 1,
     });
+    // With two runs, a turn written between them sorts between their items.
+    const secondStart = "2026-09-01T13:00:00.000Z";
+    yield* sink.write({
+      events: [
+        run("completed", 2, secondStart, "2026-09-01T13:05:00.000Z"),
+        {
+          id: EventId.make(`${threadId}:t3-item-2`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${threadId}:t3-item-2`),
+            threadId,
+            runId: RunId.make(`${threadId}:run:2`),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: DateTime.makeUnsafe(secondStart),
+            completedAt: DateTime.makeUnsafe(secondStart),
+            updatedAt: DateTime.makeUnsafe(secondStart),
+            type: "system_notice",
+            message: "T3 run 2 item",
+          },
+        },
+      ],
+    });
+    session.thread.messages.push({
+      role: "user",
+      text: "Between runs",
+      createdAt: "2026-09-01T12:30:00.000Z",
+      sourceItemId: "between-1",
+    });
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+    });
+    const twoRunOrder = (yield* projections.getThreadRecords(threadId, ["turnItems"])).turnItems
+      .toSorted((left, right) => left.ordinal - right.ordinal)
+      .map((item) =>
+        item.type === "system_notice" ? item.message : "text" in item ? item.text : item.type,
+      );
+    expect(twoRunOrder.indexOf("T3 run item")).toBeLessThan(twoRunOrder.indexOf("Between runs"));
+    expect(twoRunOrder.indexOf("Between runs")).toBeLessThan(twoRunOrder.indexOf("T3 run 2 item"));
     // A rewritten source is reported rather than merged.
     session.thread.messages[2] = { ...session.thread.messages[2]!, text: "Rewritten" };
     session.thread.messages[0] = { ...session.thread.messages[0]!, text: "Rewritten" };
