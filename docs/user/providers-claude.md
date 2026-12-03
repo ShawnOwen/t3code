@@ -177,12 +177,51 @@ t3 project import --from claude-code /absolute/path/to/project --apply
 ```
 
 Preview shows the workspace and eligible session count. Apply registers or
-reuses the workspace and imports conversation text. The next message starts a
-fresh Claude Code session with the imported context. The full-access
+reuses the workspace and imports conversation text. The full-access
 `t3_project_import` MCP tool provides the same workflow with
 `from: "claude-code"`, `selector`, and optional `apply: true`.
 
 The source is the server's Claude Code profile, using `CLAUDE_CONFIG_DIR` when
 set and `~/.claude` otherwise. History import covers user and assistant text.
-The receipt reports unchanged sessions and source changes that could not be
-appended safely.
+
+### Linked sessions
+
+When the profile is the one the Claude provider instance runs from, the
+imported thread stays linked to the original Claude Code session. The next
+message in T3 Code resumes that same session, so Claude Code, Claude Desktop,
+and T3 Code all continue one transcript. Threads imported earlier as snapshots
+become linked the next time their session is imported. A session from any
+other profile is still imported as a snapshot, and its next message starts a
+fresh session with the imported context.
+
+Importing a linked session again appends turns written in another app. Turns
+written by T3 Code's own runs are already in the thread and are not repeated.
+While a T3 Code run is in progress, the import waits for the next pass. If the
+source transcript was rewritten, the receipt counts it under `divergedCount`
+and the thread is left as it is.
+
+The receipt reports `importedCount` for new threads and appended turns,
+`linkedCount` for snapshot threads that became linked, `unchangedCount`, and
+`divergedCount`.
+
+### Keep sessions current
+
+`scripts/session-link-watcher.py` imports sessions as they change. It checks
+the Claude Code profile and the Codex session database every 10 seconds and
+imports a session once it has been quiet for 15 seconds, through the running
+server's `t3 project import --apply`. It skips sessions T3 Code started,
+SDK and agent sessions, and temporary folders.
+
+```sh
+python3 scripts/session-link-watcher.py --once     # one pass
+python3 scripts/session-link-watcher.py --install  # run as a LaunchAgent
+```
+
+The first pass records the existing sessions and imports only later changes.
+Its log and state are in `~/.t3/session-link-watcher/`.
+
+Claude Desktop lists only sessions it started or imported. To open a T3 Code
+session there, use Claude Desktop's import of terminal sessions; it offers
+sessions from folders you have trusted in Claude Desktop. Run
+`claude --resume <session-id>` from the project folder to continue one in the
+Claude Code CLI.

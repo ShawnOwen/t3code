@@ -56,6 +56,7 @@ export const ProjectImportResult = Schema.Struct({
       skippedCount: NonNegativeInt,
       unchangedCount: Schema.optional(NonNegativeInt),
       divergedCount: Schema.optional(NonNegativeInt),
+      linkedCount: Schema.optional(NonNegativeInt),
       workspaceError: Schema.optional(Schema.String),
     }),
   ),
@@ -175,6 +176,7 @@ const importProject = Effect.fn("importProject")(function* <R>(
           skippedCount: input.apply === true ? sessionCount : 0,
           unchangedCount: 0,
           divergedCount: 0,
+          linkedCount: 0,
           ...(found._tag === "Failure" ? { workspaceError: found.failure.message } : {}),
         };
       }

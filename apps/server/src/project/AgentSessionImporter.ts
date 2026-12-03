@@ -274,6 +274,80 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
+
+  /**
+   * A linked import shares one native transcript with the app that started it, so
+   * both sides can append to it. Refresh by stable native message IDs: append what
+   * another app wrote, skip what T3's own runs wrote, and stop on a rewritten source.
+   */
+  const refreshLinkedThread = Effect.fnUntraced(function* <E, R>(input: {
+    readonly threadId: ThreadId;
+    readonly thread: AgentSessionScanner.AgentSessionThread;
+    readonly existing: {
+      readonly messages: ReadonlyArray<{
+        readonly id: string;
+        readonly runId: unknown;
+        readonly text: string;
+      }>;
+    };
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThreadEvent: OrchestrationV2DomainEvent;
+    readonly persist: Effect.Effect<unknown, E, R>;
+  }) {
+    const { runs, providerThreads } = yield* orchestrator.getThreadRecords(input.threadId, [
+      "runs",
+      "providerThreads",
+    ]);
+    // A run still writing to the transcript is read on the next pass, once it ends.
+    if (runs.some((run) => run.completedAt === null)) return "unchanged" as const;
+    const messages = input.thread.messages;
+    const nativeIds = messages.map(
+      (message, index) => `${input.threadId}:${messageSuffix(index, message)}`,
+    );
+    const stableIds = messages.every((message) => message.sourceItemId !== undefined);
+    // Position-based IDs shift once T3 or a truncated window adds messages.
+    if (!stableIds && (runs.length > 0 || input.thread.omittedMessageCount > 0)) {
+      return "diverged" as const;
+    }
+    const nativeById = new Map(nativeIds.map((id, index) => [id, messages[index]!]));
+    for (const message of input.existing.messages) {
+      if (message.runId !== null) continue;
+      const native = nativeById.get(message.id);
+      if (native === undefined) {
+        if (input.thread.omittedMessageCount === 0) return "diverged" as const;
+        continue;
+      }
+      if (native.text !== message.text) return "diverged" as const;
+    }
+    const known = new Set(input.existing.messages.map((message) => message.id));
+    const runWindows = runs.flatMap((run) =>
+      run.completedAt === null
+        ? []
+        : [
+            [
+              DateTime.toEpochMillis(run.requestedAt),
+              DateTime.toEpochMillis(run.completedAt),
+            ] as const,
+          ],
+    );
+    const additions = messages.flatMap((message, index) => {
+      if (known.has(nativeIds[index]!)) return [];
+      const at = Date.parse(message.createdAt);
+      if (runWindows.some(([start, end]) => at >= start && at <= end)) return [];
+      return messageEvents({ threadId: input.threadId, index, message });
+    });
+    const needsLink = !providerThreads.some((thread) => thread.id === input.providerThread.id);
+    if (additions.length === 0 && !needsLink) return "unchanged" as const;
+    const committed = yield* eventSink.write({
+      ...(needsLink ? { unlessNativeThreadOwned: input.providerThread } : {}),
+      events: [...additions, ...(needsLink ? [input.providerThreadEvent] : [])],
+    });
+    // Another T3 thread already owns this native session.
+    if (committed.length === 0) return false;
+    if (needsLink) yield* input.persist;
+    return additions.length > 0 ? true : ("linked" as const);
+  });
+
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput & {
       readonly project?: CodexDesktopProjectSelection;
@@ -348,6 +422,26 @@ const make = Effect.gen(function* () {
     let skippedCount = 0;
     let unchangedCount = 0;
     let divergedCount = 0;
+    let linkedCount = 0;
+    const ownedProfiles = new Map<string, boolean>();
+    // A selected Claude Code import stays linked to its native session only when the
+    // profile is the one this provider instance resumes from; any other profile is a snapshot.
+    const linksNativeSession = Effect.fnUntraced(function* (
+      thread: AgentSessionScanner.AgentSessionThread,
+    ) {
+      if (!detached) return true;
+      const selected = input.selected;
+      if (selected === undefined || thread.source !== "claudeAgent") return false;
+      const key = `${thread.providerInstanceId}\0${selected.source.profileKey}`;
+      const cached = ownedProfiles.get(key);
+      if (cached !== undefined) return cached;
+      const owned = yield* scanner.ownsClaudeProfile(
+        thread.providerInstanceId,
+        selected.source.profileKey,
+      );
+      ownedProfiles.set(key, owned);
+      return owned;
+    });
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
@@ -404,6 +498,7 @@ const make = Effect.gen(function* () {
               providerSessionId: thread.providerSessionId,
             });
           }
+          const linked = yield* linksNativeSession(thread);
           const driver = ProviderDriverKind.make(thread.source);
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
@@ -425,6 +520,44 @@ const make = Effect.gen(function* () {
             },
             { onConflict: "ignore" },
           );
+          const providerThreadId = idAllocator.derive.providerThread({
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            nativeThreadId,
+          });
+          const createdAt = dateTime(thread.createdAt);
+          const updatedAt = dateTime(thread.updatedAt);
+          const providerThread: OrchestrationV2ProviderThread = {
+            id: providerThreadId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver,
+              nativeId: nativeThreadId,
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            pendingBackgroundTasks: [],
+            createdAt,
+            updatedAt,
+          };
+          const providerThreadEvent = {
+            id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
+            type: "provider-thread.updated" as const,
+            threadId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: updatedAt,
+            payload: providerThread,
+          };
           const records = orchestrator.getThreadRecords(threadId, ["messages"]);
           const existing = yield* !detached
             ? Effect.option(records)
@@ -448,6 +581,18 @@ const make = Effect.gen(function* () {
               existing.value.thread.deletedAt !== null
             ) {
               return yield* new AgentSessionThreadModifiedError({ threadId });
+            }
+            if (detached && linked) {
+              return yield* refreshLinkedThread({
+                threadId,
+                thread,
+                existing: existing.value,
+                providerThread,
+                providerThreadEvent,
+                persist: persistRuntime.pipe(
+                  Effect.andThen(runtimes.recordImportedTranscript({ threadId, source })),
+                ),
+              });
             }
             // Refresh a Desktop snapshot only while it is an untouched prefix.
             // Native imports require exact equality before recording a source receipt.
@@ -485,13 +630,6 @@ const make = Effect.gen(function* () {
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
-          const providerThreadId = idAllocator.derive.providerThread({
-            driver,
-            providerInstanceId: thread.providerInstanceId,
-            nativeThreadId,
-          });
-          const createdAt = dateTime(thread.createdAt);
-          const updatedAt = dateTime(thread.updatedAt);
           const appThread: OrchestrationV2AppThread = {
             createdBy: "system",
             creationSource: "server",
@@ -506,7 +644,7 @@ const make = Effect.gen(function* () {
             worktreePath: outcome.worktree?.path ?? null,
             linkedPullRequest: null,
             branchPullRequest: null,
-            activeProviderThreadId: !detached ? providerThreadId : null,
+            activeProviderThreadId: linked ? providerThreadId : null,
             historyOrigin: "v1_import",
             lineage: {
               parentThreadId: null,
@@ -528,31 +666,8 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          const providerThread: OrchestrationV2ProviderThread = {
-            id: providerThreadId,
-            driver,
-            providerInstanceId: thread.providerInstanceId,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
-              driver,
-              nativeId: nativeThreadId,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            pendingBackgroundTasks: [],
-            createdAt,
-            updatedAt,
-          };
-
           const committed = yield* eventSink.write({
-            ...(!detached ? { unlessNativeThreadOwned: providerThread } : {}),
+            ...(linked ? { unlessNativeThreadOwned: providerThread } : {}),
             events: [
               {
                 id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
@@ -593,34 +708,21 @@ const make = Effect.gen(function* () {
               ...thread.messages.flatMap((message, index) =>
                 messageEvents({ threadId, index, message }),
               ),
-              ...(!detached
-                ? [
-                    {
-                      id: EventId.make(
-                        `${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`,
-                      ),
-                      type: "provider-thread.updated" as const,
+              ...(linked ? [providerThreadEvent] : []),
+              ...(!detached || origin === undefined
+                ? []
+                : [
+                    importProvenanceEvent({
                       threadId,
-                      driver,
-                      providerInstanceId: thread.providerInstanceId,
-                      occurredAt: updatedAt,
-                      payload: providerThread,
-                    },
-                  ]
-                : origin === undefined
-                  ? []
-                  : [
-                      importProvenanceEvent({
-                        threadId,
-                        sourceThreadId: source.providerSessionId,
-                        ...origin,
-                        at: createdAt,
-                      }),
-                    ]),
+                      sourceThreadId: source.providerSessionId,
+                      ...origin,
+                      at: createdAt,
+                    }),
+                  ]),
             ],
           });
           if (committed.length === 0) return null;
-          if (!detached) {
+          if (linked) {
             yield* persistRuntime;
             yield* runtimes.recordImportedTranscript({ threadId, source });
           }
@@ -640,6 +742,9 @@ const make = Effect.gen(function* () {
         if (imported === true) {
           importedThreadIds.add(threadId);
           importedCount += 1;
+        } else if (imported === "linked") {
+          importedThreadIds.add(threadId);
+          linkedCount += 1;
         } else if (imported === "unchanged") {
           unchangedCount += 1;
         } else if (imported === false || imported === "diverged") {
@@ -649,7 +754,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    return { importedCount, skippedCount, unchangedCount, divergedCount };
+    return { importedCount, skippedCount, unchangedCount, divergedCount, linkedCount };
   });
 
   /**
