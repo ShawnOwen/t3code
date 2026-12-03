@@ -57,6 +57,7 @@ export const ProjectImportResult = Schema.Struct({
       unchangedCount: Schema.optional(NonNegativeInt),
       divergedCount: Schema.optional(NonNegativeInt),
       linkedCount: Schema.optional(NonNegativeInt),
+      deferredCount: Schema.optional(NonNegativeInt),
       workspaceError: Schema.optional(Schema.String),
     }),
   ),
@@ -177,6 +178,7 @@ const importProject = Effect.fn("importProject")(function* <R>(
           unchangedCount: 0,
           divergedCount: 0,
           linkedCount: 0,
+          deferredCount: 0,
           ...(found._tag === "Failure" ? { workspaceError: found.failure.message } : {}),
         };
       }

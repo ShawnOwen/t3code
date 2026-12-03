@@ -278,7 +278,8 @@ const make = Effect.gen(function* () {
   /**
    * A linked import shares one native transcript with the app that started it, so
    * both sides can append to it. Refresh by stable native message IDs: append what
-   * another app wrote, skip what T3's own runs wrote, and stop on a rewritten source.
+   * another app wrote after T3's runs, skip what those runs wrote, and stop on a
+   * rewritten source. `snapshot` hands the thread back to the snapshot refresh.
    */
   const refreshLinkedThread = Effect.fnUntraced(function* <E, R>(input: {
     readonly threadId: ThreadId;
@@ -298,8 +299,14 @@ const make = Effect.gen(function* () {
       "runs",
       "providerThreads",
     ]);
-    // A run still writing to the transcript is read on the next pass, once it ends.
-    if (runs.some((run) => run.completedAt === null)) return "unchanged" as const;
+    const linkedHere = providerThreads.some((thread) => thread.id === input.providerThread.id);
+    // A snapshot that already ran in T3 continues its own native session; relinking it
+    // would resume a transcript without the turns the thread shows.
+    if (!linkedHere && (runs.length > 0 || providerThreads.length > 0)) {
+      return "snapshot" as const;
+    }
+    // A run still writing to the transcript is read on a later pass, once it ends.
+    if (runs.some((run) => run.completedAt === null)) return "deferred" as const;
     const messages = input.thread.messages;
     const nativeIds = messages.map(
       (message, index) => `${input.threadId}:${messageSuffix(index, message)}`,
@@ -320,32 +327,59 @@ const make = Effect.gen(function* () {
       if (native.text !== message.text) return "diverged" as const;
     }
     const known = new Set(input.existing.messages.map((message) => message.id));
+    // Only a run that started wrote to the transcript.
     const runWindows = runs.flatMap((run) =>
-      run.completedAt === null
+      run.startedAt === null || run.completedAt === null
         ? []
         : [
             [
-              DateTime.toEpochMillis(run.requestedAt),
+              DateTime.toEpochMillis(run.startedAt),
               DateTime.toEpochMillis(run.completedAt),
             ] as const,
           ],
     );
+    // Each turn written elsewhere follows the latest run that started before it.
+    const startedRuns = runs.flatMap((run) =>
+      run.startedAt === null
+        ? []
+        : [{ ordinal: run.ordinal, startedAt: DateTime.toEpochMillis(run.startedAt) }],
+    );
+    const runlessPlacement = new Map<string, number>();
     const additions = messages.flatMap((message, index) => {
       if (known.has(nativeIds[index]!)) return [];
       const at = Date.parse(message.createdAt);
       if (runWindows.some(([start, end]) => at >= start && at <= end)) return [];
-      return messageEvents({ threadId: input.threadId, index, message });
+      const events = messageEvents({ threadId: input.threadId, index, message });
+      const precedingRun = startedRuns.reduce<number | undefined>(
+        (latest, run) =>
+          run.startedAt <= at && (latest === undefined || run.ordinal > latest)
+            ? run.ordinal
+            : latest,
+        undefined,
+      );
+      if (precedingRun !== undefined) {
+        for (const event of events) {
+          if (event.type === "turn-item.updated") {
+            runlessPlacement.set(event.payload.id, precedingRun);
+          }
+        }
+      }
+      return events;
     });
-    const needsLink = !providerThreads.some((thread) => thread.id === input.providerThread.id);
-    if (additions.length === 0 && !needsLink) return "unchanged" as const;
+    if (additions.length === 0 && linkedHere) return "unchanged" as const;
     const committed = yield* eventSink.write({
-      ...(needsLink ? { unlessNativeThreadOwned: input.providerThread } : {}),
-      events: [...additions, ...(needsLink ? [input.providerThreadEvent] : [])],
+      ...(linkedHere ? {} : { unlessNativeThreadOwned: input.providerThread }),
+      ...(runlessPlacement.size === 0 ? {} : { runlessPlacement }),
+      events: [...additions, ...(linkedHere ? [] : [input.providerThreadEvent])],
     });
-    // Another T3 thread already owns this native session.
-    if (committed.length === 0) return false;
-    if (needsLink) yield* input.persist;
-    return additions.length > 0 ? true : ("linked" as const);
+    // Another T3 thread owns this native session: keep this thread a snapshot.
+    if (committed.length === 0) return "snapshot" as const;
+    if (!linkedHere) yield* input.persist;
+    return linkedHere
+      ? ("appended" as const)
+      : additions.length > 0
+        ? ("linked-and-appended" as const)
+        : ("linked" as const);
   });
 
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
@@ -423,6 +457,7 @@ const make = Effect.gen(function* () {
     let unchangedCount = 0;
     let divergedCount = 0;
     let linkedCount = 0;
+    let deferredCount = 0;
     const ownedProfiles = new Map<string, boolean>();
     // A selected Claude Code import stays linked to its native session only when the
     // profile is the one this provider instance resumes from; any other profile is a snapshot.
@@ -582,18 +617,20 @@ const make = Effect.gen(function* () {
             ) {
               return yield* new AgentSessionThreadModifiedError({ threadId });
             }
-            if (detached && linked) {
-              return yield* refreshLinkedThread({
-                threadId,
-                thread,
-                existing: existing.value,
-                providerThread,
-                providerThreadEvent,
-                persist: persistRuntime.pipe(
-                  Effect.andThen(runtimes.recordImportedTranscript({ threadId, source })),
-                ),
-              });
-            }
+            const refreshed =
+              detached && linked
+                ? yield* refreshLinkedThread({
+                    threadId,
+                    thread,
+                    existing: existing.value,
+                    providerThread,
+                    providerThreadEvent,
+                    persist: persistRuntime.pipe(
+                      Effect.andThen(runtimes.recordImportedTranscript({ threadId, source })),
+                    ),
+                  })
+                : ("snapshot" as const);
+            if (refreshed !== "snapshot") return refreshed;
             // Refresh a Desktop snapshot only while it is an untouched prefix.
             // Native imports require exact equality before recording a source receipt.
             const stored = detached
@@ -721,7 +758,8 @@ const make = Effect.gen(function* () {
                   ]),
             ],
           });
-          if (committed.length === 0) return null;
+          // Another T3 thread owns this native session; a selected import reports it as skipped.
+          if (committed.length === 0) return detached ? false : null;
           if (linked) {
             yield* persistRuntime;
             yield* runtimes.recordImportedTranscript({ threadId, source });
@@ -739,12 +777,16 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as(false)),
           ),
         );
-        if (imported === true) {
+        if (imported === "linked" || imported === "linked-and-appended") {
+          linkedCount += 1;
+        }
+        if (imported === true || imported === "appended" || imported === "linked-and-appended") {
           importedThreadIds.add(threadId);
           importedCount += 1;
         } else if (imported === "linked") {
           importedThreadIds.add(threadId);
-          linkedCount += 1;
+        } else if (imported === "deferred") {
+          deferredCount += 1;
         } else if (imported === "unchanged") {
           unchangedCount += 1;
         } else if (imported === false || imported === "diverged") {
@@ -754,7 +796,14 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    return { importedCount, skippedCount, unchangedCount, divergedCount, linkedCount };
+    return {
+      importedCount,
+      skippedCount,
+      unchangedCount,
+      divergedCount,
+      linkedCount,
+      deferredCount,
+    };
   });
 
   /**

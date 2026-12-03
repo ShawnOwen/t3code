@@ -108,7 +108,12 @@ async function hasT3Origin(file: string): Promise<boolean> {
   try {
     const prefix = Buffer.alloc(64 * 1024);
     const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
-    return /"entrypoint"\s*:\s*"t3-code"/.test(prefix.subarray(0, bytesRead).toString("utf8"));
+    // The first record names the app that started the session. Later records carry
+    // the app that wrote them, so a linked session resumed in T3 still imports.
+    const first = /"entrypoint"\s*:\s*"([^"]*)"/.exec(
+      prefix.subarray(0, bytesRead).toString("utf8"),
+    );
+    return first?.[1] === "t3-code";
   } finally {
     await handle.close();
   }
