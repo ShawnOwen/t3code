@@ -84,7 +84,16 @@ def transcript_header(path: Path) -> tuple[str | None, str | None]:
     return entrypoint, cwd
 
 
-TRANSIENT_ERRORS = ("ECONNREFUSED", "not running", "Could not reach", "timed out", "ETIMEDOUT")
+# Errors that stay until the session itself changes. Anything else, such as T3 Code
+# not running yet, is retried on the next pass.
+PERMANENT_ERRORS = (
+    "No interactive Claude Code sessions match",
+    "has no readable absolute working directory",
+    "A Claude Code project root must be a directory",
+    "ENOENT: no such file or directory, realpath",
+    "No Codex Desktop project matches",
+    "Multiple Codex Desktop projects match",
+)
 PERMANENT = {"permanent": True}
 
 
@@ -100,9 +109,9 @@ def import_into_t3(provider: str, selector: str) -> dict | None:
         return None
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip()[-400:]
-        transient = any(token in error for token in TRANSIENT_ERRORS)
-        log("import-error", provider=provider, selector=selector, error=error, retry=transient)
-        return None if transient else PERMANENT
+        permanent = any(token in error for token in PERMANENT_ERRORS)
+        log("import-error", provider=provider, selector=selector, error=error, retry=not permanent)
+        return PERMANENT if permanent else None
     try:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -111,12 +120,26 @@ def import_into_t3(provider: str, selector: str) -> dict | None:
 
 
 def counts(result: dict) -> dict:
-    keys = ("importedCount", "linkedCount", "unchangedCount", "divergedCount", "skippedCount")
+    keys = (
+        "importedCount", "linkedCount", "deferredCount", "unchangedCount", "divergedCount", "skippedCount",
+    )
     return {key: sum(w.get(key, 0) for w in result.get("workspaces", [])) for key in keys}
+
+
+MIN_RETRY = 10.0
+MAX_RETRY = 600.0
+
+
+def back_off(retries: dict, key: str, now: float) -> float:
+    """Schedule the next attempt for a key, doubling the wait up to MAX_RETRY."""
+    delay = min(MAX_RETRY, max(MIN_RETRY, retries.get(key, {}).get("delay", 0) * 2))
+    retries[key] = {"at": now + delay, "delay": delay}
+    return delay
 
 
 def claude_pass(state: dict, settle: float) -> int:
     seen = state.setdefault("claude", {})
+    retries = state.setdefault("claudeRetry", {})
     changed = 0
     now = time.time()
     for path in CLAUDE_PROJECTS.glob("*/*.jsonl"):
@@ -129,55 +152,127 @@ def claude_pass(state: dict, settle: float) -> int:
         key = f"{path.parent.name}/{path.name}"  # one session ID can appear under two folders
         if seen.get(key) == stamp or now - stat.st_mtime < settle:
             continue
+        if retries.get(key, {}).get("at", 0) > now:
+            continue
         entrypoint, cwd = transcript_header(path)
         if entrypoint in SKIP_ENTRYPOINTS or not cwd or cwd.startswith(SKIP_CWD_PREFIXES):
             seen[key] = stamp
+            retries.pop(key, None)
             continue
         result = import_into_t3("claude-code", session_id)
         if result is None:
-            continue  # retried next pass
+            back_off(retries, key, now)
+            continue
+        if result is not PERMANENT and counts(result)["deferredCount"] > 0:
+            # A T3 Code run is still writing to this session; try again after it.
+            log("claude-deferred", session=session_id, retryIn=back_off(retries, key, now))
+            continue
         # A session that cannot import is retried only after its transcript changes.
         seen[key] = stamp
+        retries.pop(key, None)
         if result is PERMANENT:
             continue
         changed += 1
         log("claude-session", session=session_id, cwd=cwd, entrypoint=entrypoint, **counts(result))
+    for key in [key for key in retries if not (CLAUDE_PROJECTS / key).exists()]:
+        del retries[key]  # the transcript was removed
     return changed
+
+
+def codex_desktop_state() -> dict:
+    try:
+        state = json.loads((CODEX_STATE.parent / ".codex-global-state.json").read_text())
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def containing_root(roots: dict, cwd: str) -> str | None:
+    """The deepest known project root that contains cwd, like the server's matchingRoot."""
+    best = None
+    for root in roots:
+        if cwd == root or cwd.startswith(root.rstrip("/") + "/"):
+            if best is None or len(root) > len(best):
+                best = root
+    return best
+
+
+def resolve_codex_project(row: tuple, roots: dict, desktop: dict) -> str | None:
+    """Pick the Codex Desktop project for a thread in the order the T3 Code server uses."""
+    thread_id, cwd, project_id = row
+    if project_id:
+        return project_id
+    assignment = (desktop.get("thread-project-assignments") or {}).get(thread_id) or {}
+    host = (desktop.get("thread-project-membership-host-ids") or {}).get(thread_id)
+    if isinstance(assignment, dict) and isinstance(assignment.get("projectId"), str):
+        return assignment["projectId"] if host in (None, "local", "durable") else None
+    if thread_id in set(desktop.get("projectless-thread-ids") or []):
+        return None
+    root = containing_root(roots, cwd) if isinstance(cwd, str) else None
+    if root is not None:
+        return roots[root]
+    hinted = set()
+    for key, hints in desktop.items():
+        if key == "thread-workspace-root-hints" or key.startswith(
+            "electron-owner-value:thread-workspace-root-hints:"
+        ):
+            value = hints.get(thread_id) if isinstance(hints, dict) else None
+            hint_root = containing_root(roots, value) if isinstance(value, str) else None
+            if hint_root is not None:
+                hinted.add(roots[hint_root])
+    return hinted.pop() if len(hinted) == 1 else None
 
 
 def codex_pass(state: dict, settle: float) -> int:
     if not CODEX_STATE.exists():
         return 0
     codex = state.setdefault("codex", {"since": 0})
-    cutoff_ms = int((time.time() - settle) * 1000)
+    pending = codex.setdefault("pending", {})
+    now = time.time()
+    cutoff_ms = int((now - settle) * 1000)
     try:
         db = sqlite3.connect(f"file:{CODEX_STATE}?mode=ro", uri=True, timeout=5)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(threads)")}
+        project_column = "project_id" if "project_id" in columns else "NULL"
         rows = db.execute(
-            """
-            SELECT r.project_id, MAX(t.updated_at_ms)
-            FROM threads t JOIN project_roots r ON t.cwd = r.path
-            WHERE t.updated_at_ms > ? AND t.updated_at_ms <= ? AND t.archived = 0
-              AND COALESCE(t.originator, '') != 'T3 Code' AND t.source IN (%s)
-            GROUP BY r.project_id
+            f"""
+            SELECT id, cwd, {project_column}
+            FROM threads
+            WHERE updated_at_ms > ? AND updated_at_ms <= ? AND archived = 0
+              AND COALESCE(originator, '') != 'T3 Code' AND source IN (%s)
             """ % ",".join("?" * len(CODEX_INTERACTIVE_SOURCES)),
             (codex["since"], cutoff_ms, *sorted(CODEX_INTERACTIVE_SOURCES)),
         ).fetchall()
+        roots = {path: project for project, path in db.execute("SELECT project_id, path FROM project_roots")}
         db.close()
     except sqlite3.Error as error:
         log("codex-read-error", error=str(error))
         return 0
+    desktop = codex_desktop_state() if rows else {}
+    for project in (desktop.get("local-projects") or {}).values():
+        if isinstance(project, dict) and isinstance(project.get("id"), str):
+            for path in project.get("rootPaths") or []:
+                roots.setdefault(path, project["id"])
+    # Every changed project is queued, so the cursor can move past it; a failing
+    # project waits in the queue without holding back the others.
+    for row in rows:
+        project_id = resolve_codex_project(row, roots, desktop)
+        if project_id is not None:
+            pending.setdefault(project_id, {"at": 0, "delay": 0})
+    codex["since"] = max(codex["since"], cutoff_ms)
     changed = 0
-    newest = codex["since"]
-    for project_id, updated in rows:
+    for project_id, entry in list(pending.items()):
+        if entry["at"] > now:
+            continue
         result = import_into_t3("codex-desktop", project_id)
         if result is None:
-            return changed  # keep the cursor so the project is retried
-        newest = max(newest, updated)
+            back_off(pending, project_id, now)
+            continue
+        del pending[project_id]
         if result is PERMANENT:
             continue
         changed += 1
         log("codex-project", project=project_id, **counts(result))
-    codex["since"] = max(newest, codex["since"]) if rows else codex["since"]
     return changed
 
 

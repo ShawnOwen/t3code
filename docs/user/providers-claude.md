@@ -190,19 +190,21 @@ When the profile is the one the Claude provider instance runs from, the
 imported thread stays linked to the original Claude Code session. The next
 message in T3 Code resumes that same session, so Claude Code, Claude Desktop,
 and T3 Code all continue one transcript. Threads imported earlier as snapshots
-become linked the next time their session is imported. A session from any
-other profile is still imported as a snapshot, and its next message starts a
-fresh session with the imported context.
+become linked the next time their session is imported, unless they were
+already continued in T3 Code: those keep the native session T3 Code started. A
+session from any other profile is still imported as a snapshot, and its next
+message starts a fresh session with the imported context.
 
-Importing a linked session again appends turns written in another app. Turns
-written by T3 Code's own runs are already in the thread and are not repeated.
-While a T3 Code run is in progress, the import waits for the next pass. If the
-source transcript was rewritten, the receipt counts it under `divergedCount`
-and the thread is left as it is.
+Importing a linked session again appends turns written in another app, each
+placed after the T3 Code run that came before it. Turns written by T3 Code's
+own runs are already in the thread and are not repeated. While a T3 Code run
+is in progress, the import is deferred and counted under `deferredCount`;
+import again once the run ends. If the source transcript was rewritten, the
+receipt counts it under `divergedCount` and the thread is left as it is.
 
 The receipt reports `importedCount` for new threads and appended turns,
-`linkedCount` for snapshot threads that became linked, `unchangedCount`, and
-`divergedCount`.
+`linkedCount` for snapshot threads that became linked, `deferredCount`,
+`unchangedCount`, and `divergedCount`.
 
 ### Keep sessions current
 
@@ -210,7 +212,9 @@ The receipt reports `importedCount` for new threads and appended turns,
 the Claude Code profile and the Codex session database every 10 seconds and
 imports a session once it has been quiet for 15 seconds, through the running
 server's `t3 project import --apply`. It skips sessions T3 Code started,
-SDK and agent sessions, and temporary folders.
+SDK and agent sessions, and temporary folders. A deferred import, or one that
+fails because T3 Code isn't running, is retried after 10 seconds, then with a
+wait that doubles up to 10 minutes.
 
 ```sh
 python3 scripts/session-link-watcher.py --once     # one pass

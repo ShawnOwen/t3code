@@ -10,6 +10,7 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ApplicationStoredEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -323,6 +324,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       unchangedCount: 0,
       divergedCount: 0,
       linkedCount: 0,
+      deferredCount: 0,
     });
     const records = yield* projections.getThreadRecords(threadId, [
       "providerThreads",
@@ -347,6 +349,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       unchangedCount: 1,
       divergedCount: 0,
       linkedCount: 0,
+      deferredCount: 0,
     });
     source.thread.messages.push({ role: "assistant", text: "Follow-up", createdAt: timestamp });
     expect(yield* importer.importDesktopAgentThreads(input)).toEqual({
@@ -355,6 +358,7 @@ it.effect("imports Desktop history in place and refreshes only newly appended me
       unchangedCount: 0,
       divergedCount: 0,
       linkedCount: 0,
+      deferredCount: 0,
     });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
@@ -505,7 +509,108 @@ it.effect("upgrades an earlier snapshot import to a linked thread", () =>
     expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
       unchangedCount: 1,
       linkedCount: 0,
+      deferredCount: 0,
     });
+    ownedClaudeProfiles.clear();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("keeps a snapshot that already continued in T3 on its own native session", () =>
+  Effect.gen(function* () {
+    ownedClaudeProfiles.clear();
+    const importer = yield* makeImporter([]);
+    const session = linkedSession();
+    yield* importLinked(importer, session, "/home/.claude");
+    const threadId = ThreadId.make(
+      `import:claude-code:${encodeURIComponent("/home/.claude")}:${LINKED_SESSION_ID}`,
+    );
+    const sink = yield* EventSink.EventSinkV2;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    // The user continued the snapshot in T3, which started a new native session.
+    const continued: OrchestrationV2ProviderThread = {
+      id: ids.derive.providerThread({
+        driver,
+        providerInstanceId: thread.providerInstanceId,
+        nativeThreadId: "continued-in-t3",
+      }),
+      driver,
+      providerInstanceId: thread.providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver, nativeId: "continued-in-t3", strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:continued`),
+          type: "provider-thread.updated",
+          threadId,
+          occurredAt: now,
+          payload: continued,
+        },
+      ],
+    });
+    ownedClaudeProfiles.add("/home/.claude");
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      linkedCount: 0,
+      unchangedCount: 1,
+    });
+    const records = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    expect(records.thread.activeProviderThreadId).toBe(continued.id);
+    expect(records.providerThreads.map((item) => item.nativeThreadRef?.nativeId)).toEqual([
+      "continued-in-t3",
+    ]);
+    ownedClaudeProfiles.clear();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("refreshes a snapshot as before when another thread owns its native session", () =>
+  Effect.gen(function* () {
+    ownedClaudeProfiles.clear();
+    const importer = yield* makeImporter([]);
+    const session = linkedSession();
+    yield* importLinked(importer, session, "/home/.claude");
+    yield* seedOwner(session);
+    ownedClaudeProfiles.add("/home/.claude");
+    session.thread.messages.push({
+      role: "assistant",
+      text: "Follow-up",
+      createdAt: timestamp,
+      sourceItemId: "native-2",
+    });
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+      linkedCount: 0,
+    });
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 0,
+      unchangedCount: 1,
+    });
+    const threadId = ThreadId.make(
+      `import:claude-code:${encodeURIComponent("/home/.claude")}:${LINKED_SESSION_ID}`,
+    );
+    const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+      "providerThreads",
+      "messages",
+    ]);
+    expect(records.providerThreads).toEqual([]);
+    expect(records.messages.map((message) => message.text)).toEqual([
+      "Fix it",
+      "Fixed",
+      "Follow-up",
+    ]);
     ownedClaudeProfiles.clear();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
@@ -525,31 +630,37 @@ it.effect("appends turns another app wrote to a linked session and skips T3's ow
     const { thread } = yield* projections.getThreadRecords(threadId, []);
     const runStart = "2026-09-01T11:00:00.000Z";
     const runEnd = "2026-09-01T11:05:00.000Z";
-    const run = (status: "running" | "completed") => ({
-      id: EventId.make(`${threadId}:run:${status}`),
+    const run = (status: "running" | "completed", ordinal = 1, start = runStart, end = runEnd) => ({
+      id: EventId.make(`${threadId}:run:${ordinal}:${status}`),
       type: "run.updated" as const,
       threadId,
       occurredAt: now,
       payload: {
-        id: RunId.make(`${threadId}:run`),
+        id: RunId.make(ordinal === 1 ? `${threadId}:run` : `${threadId}:run:${ordinal}`),
         threadId,
-        ordinal: 1,
+        ordinal,
         providerInstanceId: thread.providerInstanceId,
         modelSelection: thread.modelSelection,
         providerThreadId: null,
-        userMessageId: MessageId.make(`${threadId}:prompt`),
+        userMessageId: MessageId.make(`${threadId}:prompt:${ordinal}`),
         rootNodeId: null,
         activeAttemptId: null,
         status,
-        requestedAt: DateTime.makeUnsafe(runStart),
-        startedAt: DateTime.makeUnsafe(runStart),
-        completedAt: status === "completed" ? DateTime.makeUnsafe(runEnd) : null,
+        requestedAt: DateTime.makeUnsafe(start),
+        startedAt: DateTime.makeUnsafe(start),
+        completedAt: status === "completed" ? DateTime.makeUnsafe(end) : null,
         checkpointId: null,
         contextHandoffId: null,
       },
     });
-    // T3's run wrote its own turn into the shared transcript.
+    // The CLI wrote a turn before T3's run started; T3's run then wrote its own.
     session.thread.messages.push(
+      {
+        role: "user",
+        text: "From CLI",
+        createdAt: "2026-09-01T10:30:00.000Z",
+        sourceItemId: "cli-1",
+      },
       {
         role: "user",
         text: "From T3",
@@ -565,9 +676,38 @@ it.effect("appends turns another app wrote to a linked session and skips T3's ow
     );
     yield* sink.write({ events: [run("running")] });
     expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
-      unchangedCount: 1,
+      deferredCount: 1,
+      unchangedCount: 0,
     });
-    yield* sink.write({ events: [run("completed")] });
+    yield* sink.write({
+      events: [
+        run("completed"),
+        {
+          id: EventId.make(`${threadId}:t3-item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${threadId}:t3-item`),
+            threadId,
+            runId: RunId.make(`${threadId}:run`),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: DateTime.makeUnsafe(runStart),
+            completedAt: DateTime.makeUnsafe(runStart),
+            updatedAt: DateTime.makeUnsafe(runStart),
+            type: "system_notice",
+            message: "T3 run item",
+          },
+        },
+      ],
+    });
     // Then Claude Desktop resumed the same session.
     session.thread.messages.push(
       {
@@ -590,10 +730,67 @@ it.effect("appends turns another app wrote to a linked session and skips T3's ow
     const texts = (yield* projections.getThreadRecords(threadId, ["messages"])).messages
       .filter((message) => message.runId === null)
       .map((message) => message.text);
-    expect(texts).toEqual(["Fix it", "Fixed", "From Desktop", "Desktop answer"]);
+    expect(texts).toEqual(["Fix it", "Fixed", "From CLI", "From Desktop", "Desktop answer"]);
+    // Turns written elsewhere after T3's run sort after that run's items.
+    const order = (yield* projections.getThreadRecords(threadId, ["turnItems"])).turnItems
+      .toSorted((left, right) => left.ordinal - right.ordinal)
+      .map((item) =>
+        item.type === "system_notice" ? item.message : "text" in item ? item.text : item.type,
+      )
+      .filter((label) => typeof label === "string" && !label.startsWith("Imported"));
+    expect(order.indexOf("T3 run item")).toBeLessThan(order.indexOf("From Desktop"));
+    expect(order.indexOf("Fixed")).toBeLessThan(order.indexOf("From CLI"));
+    expect(order.indexOf("From CLI")).toBeLessThan(order.indexOf("T3 run item"));
     expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
       unchangedCount: 1,
     });
+    // With two runs, a turn written between them sorts between their items.
+    const secondStart = "2026-09-01T13:00:00.000Z";
+    yield* sink.write({
+      events: [
+        run("completed", 2, secondStart, "2026-09-01T13:05:00.000Z"),
+        {
+          id: EventId.make(`${threadId}:t3-item-2`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${threadId}:t3-item-2`),
+            threadId,
+            runId: RunId.make(`${threadId}:run:2`),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: DateTime.makeUnsafe(secondStart),
+            completedAt: DateTime.makeUnsafe(secondStart),
+            updatedAt: DateTime.makeUnsafe(secondStart),
+            type: "system_notice",
+            message: "T3 run 2 item",
+          },
+        },
+      ],
+    });
+    session.thread.messages.push({
+      role: "user",
+      text: "Between runs",
+      createdAt: "2026-09-01T12:30:00.000Z",
+      sourceItemId: "between-1",
+    });
+    expect(yield* importLinked(importer, session, "/home/.claude")).toMatchObject({
+      importedCount: 1,
+    });
+    const twoRunOrder = (yield* projections.getThreadRecords(threadId, ["turnItems"])).turnItems
+      .toSorted((left, right) => left.ordinal - right.ordinal)
+      .map((item) =>
+        item.type === "system_notice" ? item.message : "text" in item ? item.text : item.type,
+      );
+    expect(twoRunOrder.indexOf("T3 run item")).toBeLessThan(twoRunOrder.indexOf("Between runs"));
+    expect(twoRunOrder.indexOf("Between runs")).toBeLessThan(twoRunOrder.indexOf("T3 run 2 item"));
     // A rewritten source is reported rather than merged.
     session.thread.messages[2] = { ...session.thread.messages[2]!, text: "Rewritten" };
     session.thread.messages[0] = { ...session.thread.messages[0]!, text: "Rewritten" };
