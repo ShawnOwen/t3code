@@ -13,6 +13,8 @@ export function ThreadListFilters(props: {
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly approvalOnly: boolean;
+  readonly onApprovalChange: (value: boolean) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -87,7 +89,19 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      <ListFilterMenu
+        label={gt("Needs approval")}
+        accessibilityLabel={gt("Needs approval")}
+        active={props.approvalOnly}
+        actions={[
+          { id: "all", title: gt("All"), state: props.approvalOnly ? "off" : "on" },
+          { id: "approval", title: gt("Needs approval"), state: props.approvalOnly ? "on" : "off" },
+        ]}
+        onSelect={(id) => props.onApprovalChange(id === "approval")}
+      />
+      {props.approvalOnly ||
+      props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Reset thread filters")}
@@ -95,6 +109,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onApprovalChange(false);
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

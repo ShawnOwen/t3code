@@ -5344,6 +5344,7 @@
   "0ea123396f2fe288": "等你处理",
   "ee0570072b52c093": "运行中",
   "ad3971dc19e6903e": "全部",
+  "045741aa62df51f8": "全部",
   "f25af5332ffc3734": "没有等你处理的内容。",
   "c3f0119b8d6231f8": "没有正在运行的内容。",
   "33028dfc1229eaa6": "还没有运行。",
@@ -5760,5 +5761,7 @@
   "f83a8e1234105a07": "Move to project",
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-  "24b1927fc2e8a7a9": "Move thread"
+  "24b1927fc2e8a7a9": "Move thread",
+  "26a61e5dc71c86e7": "此视图中没有待批准的会话",
+  "2a1010cf60339c66": "关闭“待批准”筛选条件即可查看其他会话。"
 }

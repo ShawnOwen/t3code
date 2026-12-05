@@ -5435,6 +5435,7 @@
   "0ea123396f2fe288": "Ждут вас",
   "ee0570072b52c093": "Выполняются",
   "ad3971dc19e6903e": "Все",
+  "045741aa62df51f8": "Все",
   "f25af5332ffc3734": "Вас ничего не ждёт.",
   "c3f0119b8d6231f8": "Ничего не выполняется.",
   "33028dfc1229eaa6": "Запусков пока нет.",
@@ -5853,5 +5854,7 @@
   "f83a8e1234105a07": "Move to project",
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-  "24b1927fc2e8a7a9": "Move thread"
+  "24b1927fc2e8a7a9": "Move thread",
+  "26a61e5dc71c86e7": "В этом представлении нет чатов, требующих подтверждения",
+  "2a1010cf60339c66": "Чтобы увидеть другие чаты, отключите фильтр «Нужно подтверждение»."
 }

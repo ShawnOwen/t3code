@@ -269,6 +269,69 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+it("lists only approval threads until the approval filter is cleared", async () => {
+  using stack = new DisposableStack();
+  const storageKey = "t3code:sidebar:approval-only";
+  const savedFilter = window.localStorage.getItem(storageKey);
+  stack.defer(() =>
+    savedFilter === null
+      ? window.localStorage.removeItem(storageKey)
+      : window.localStorage.setItem(storageKey, savedFilter),
+  );
+  window.localStorage.removeItem(storageKey);
+  const activeProject = project("approval-project");
+  const idle = { ...threadShell(activeProject.id, 1), title: "An ordinary thread" };
+  const direct = {
+    ...threadShell(activeProject.id, 2),
+    title: "Direct approval fixture",
+    hasPendingApprovals: true,
+  };
+  const delegated = {
+    ...threadShell(activeProject.id, 3),
+    title: "Delegated approval fixture",
+    pendingSubagentRequest: "approval" as const,
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([idle, direct, delegated]);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  const tree = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(tree());
+  const viewButton = screen.getByRole("button", { name: /^Thread view/ });
+  const approvalFilter = screen.getByRole("menuitemcheckbox", { name: "Needs approval" });
+  await expect.element(screen.getByText(idle.title)).toBeInTheDocument();
+  await userEvent.click(viewButton);
+  await userEvent.click(approvalFilter);
+  await expect.element(screen.getByText(direct.title)).toBeInTheDocument();
+  await expect.element(screen.getByText(delegated.title)).toBeInTheDocument();
+  await expect.element(screen.getByText(idle.title)).not.toBeInTheDocument();
+
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    idle,
+    { ...direct, hasPendingApprovals: false },
+    { ...delegated, pendingSubagentRequest: null, hasPendingUserInput: true },
+  ]);
+  await screen.rerender(tree());
+  await expect.element(screen.getByText("No threads found")).toBeInTheDocument();
+
+  if (viewButton.element().getAttribute("aria-expanded") !== "true") {
+    await userEvent.click(viewButton);
+  }
+  await userEvent.click(approvalFilter);
+  await expect.element(screen.getByText(idle.title)).toBeInTheDocument();
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {

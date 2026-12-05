@@ -5356,6 +5356,7 @@
   "0ea123396f2fe288": "Precisam de você",
   "ee0570072b52c093": "Em execução",
   "ad3971dc19e6903e": "Todas",
+  "045741aa62df51f8": "Todos",
   "f25af5332ffc3734": "Nada aguarda você.",
   "c3f0119b8d6231f8": "Nada em execução.",
   "33028dfc1229eaa6": "Nenhuma execução ainda.",
@@ -5773,5 +5774,7 @@
   "f83a8e1234105a07": "Move to project",
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-  "24b1927fc2e8a7a9": "Move thread"
+  "24b1927fc2e8a7a9": "Move thread",
+  "26a61e5dc71c86e7": "Nenhuma conversa nesta visualização precisa de aprovação",
+  "2a1010cf60339c66": "Desative «Precisa de aprovação» para ver outras conversas."
 }

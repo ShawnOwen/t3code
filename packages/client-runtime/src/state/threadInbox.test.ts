@@ -6,6 +6,7 @@ import {
   isThreadWorking,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
+  threadNeedsApproval,
 } from "./threadInbox.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -290,4 +291,12 @@ describe("sortWorkingThreadsBySend", () => {
       sortWorkingThreadsBySend([launched, sentFirst, sentLast]).map((thread) => thread.id),
     ).toEqual(["sent-last", "sent-first", "launched"]);
   });
+});
+
+it("distinguishes thread and delegated approvals from ordinary requests", () => {
+  const idle = thread("idle", false);
+  expect(threadNeedsApproval(idle)).toBe(false);
+  expect(threadNeedsApproval({ ...idle, hasPendingApprovals: true })).toBe(true);
+  expect(threadNeedsApproval({ ...idle, pendingSubagentRequest: "approval" })).toBe(true);
+  expect(threadNeedsApproval({ ...idle, pendingSubagentRequest: "user_input" })).toBe(false);
 });

@@ -37,6 +37,8 @@ export function buildHomeListFilterMenuItems(
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
+    readonly approvalOnly: boolean;
+    readonly onApprovalChange: (value: boolean) => void;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
   },
@@ -86,5 +88,23 @@ export function buildHomeListFilterMenuItems(
     });
   }
 
+  items.push({
+    id: "approval",
+    title: resolve(msg("Needs approval")),
+    items: [
+      {
+        id: "approval:all",
+        title: resolve(msg("All")),
+        selected: !props.approvalOnly,
+        onPress: () => props.onApprovalChange(false),
+      },
+      {
+        id: "approval:pending",
+        title: resolve(msg("Needs approval")),
+        selected: props.approvalOnly,
+        onPress: () => props.onApprovalChange(true),
+      },
+    ],
+  });
   return items;
 }

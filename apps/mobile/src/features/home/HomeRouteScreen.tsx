@@ -61,6 +61,7 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [approvalOnly, setApprovalOnly] = useState(false);
   const searchQuery =
     Platform.OS === "android"
       ? primarySidebarSearchQuery
@@ -173,13 +174,16 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              approvalOnly || selectedEnvironmentId !== null || selectedProjectKey !== null,
             items: buildHomeListFilterMenuItems(
               {
                 environments,
                 projects: projectFilterOptions,
                 selectedEnvironmentId,
                 selectedProjectKey,
+                approvalOnly,
+                onApprovalChange: setApprovalOnly,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
               },
@@ -231,6 +235,8 @@ export function HomeRouteScreen() {
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
+          approvalOnly={approvalOnly}
+          onApprovalChange={setApprovalOnly}
           threads={threads}
           visible={visible}
         />

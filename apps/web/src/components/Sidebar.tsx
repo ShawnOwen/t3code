@@ -37,6 +37,7 @@ import {
   asLaunchingThread,
   createInboxReturnTracker,
   isThreadWorking,
+  threadNeedsApproval,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -1373,7 +1374,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     false,
     Schema.Boolean,
   );
-  const customThreadView = mostRecent || unreadOnly;
+  const [approvalOnly, setApprovalOnly] = useLocalStorage(
+    "t3code:sidebar:approval-only",
+    false,
+    Schema.Boolean,
+  );
+  const customThreadView = mostRecent || unreadOnly || approvalOnly;
   const localVisits = useUiStateStore((state) =>
     unreadOnly ? state.threadLastVisitedAtById : null,
   );
@@ -1416,7 +1422,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
-    includeOlderSettled: customThreadView,
+    includeOlderSettled: mostRecent || unreadOnly,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -1437,8 +1443,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const viewThreads = customThreadView
-    ? searchableThreads.filter(
-        (thread) =>
+    ? searchableThreads.filter((thread) => {
+        if (approvalOnly) return threadNeedsApproval(thread);
+        return (
           !unreadOnly ||
           hasUnseenCompletion({
             ...thread,
@@ -1446,8 +1453,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               thread.lastVisitedAt,
               localVisits?.[threadShellKey(thread)],
             ),
-          }),
-      )
+          })
+        );
+      })
     : [];
   if (mostRecent) {
     const activity = new Map(
@@ -1509,7 +1517,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
+    searchSidebarThreads(
+      approvalOnly ? viewThreads : searchableThreads,
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+    );
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
@@ -3222,8 +3234,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <MenuCheckboxItem checked={mostRecent} onCheckedChange={setMostRecent}>
                       <T>Most recent</T>
                     </MenuCheckboxItem>
-                    <MenuCheckboxItem checked={unreadOnly} onCheckedChange={setUnreadOnly}>
+                    <MenuCheckboxItem
+                      checked={unreadOnly && !approvalOnly}
+                      onCheckedChange={(checked) => {
+                        setUnreadOnly(checked);
+                        if (checked) setApprovalOnly(false);
+                      }}
+                    >
                       <T>Unread only</T>
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={approvalOnly}
+                      onCheckedChange={(checked) => {
+                        setApprovalOnly(checked);
+                        if (checked) setUnreadOnly(false);
+                      }}
+                    >
+                      {gt("Needs approval")}
                     </MenuCheckboxItem>
                   </MenuPopup>
                 </Menu>
@@ -3792,7 +3819,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           role="status"
                           className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
                         >
-                          {unreadOnly ? gt("No unread threads") : gt("No threads found")}
+                          {!approvalOnly && unreadOnly
+                            ? gt("No unread threads")
+                            : gt("No threads found")}
                         </li>
                       );
                     }
