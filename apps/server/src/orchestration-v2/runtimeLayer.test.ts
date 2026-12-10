@@ -13306,8 +13306,74 @@ it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
         ],
       });
 
+      const childSessionId = ProviderSessionId.make("family-child-session");
+      const childSession = {
+        id: childSessionId,
+        driver,
+        providerInstanceId: modelSelection.instanceId,
+        status: "ready" as const,
+        cwd: folder,
+        model: modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          sessions: {
+            ...CodexProviderCapabilitiesV2.sessions,
+            supportsMultipleProviderThreadsPerSession: false,
+          },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("family-child-session-attached"),
+            type: "provider-session.attached",
+            threadId: childId,
+            occurredAt: now,
+            payload: childSession,
+          },
+        ],
+      });
+      assert.lengthOf((yield* orchestrator.getThreadProjection(childId)).providerSessions, 1);
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      let providerWorkRunning = true;
+      const getSession = sessions.get.bind(sessions);
+      const spy = vi.spyOn(sessions, "get").mockImplementation((id) =>
+        id === childSessionId
+          ? Effect.succeedSome({
+              providerSession: childSession,
+              hasPendingBackgroundWork: Effect.sync(() => providerWorkRunning),
+            } as ProviderAdapter.ProviderAdapterV2SessionRuntime)
+          : getSession(id),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
+      const backgroundWork = yield* move("child-background").pipe(Effect.flip);
+      assert.match(String(backgroundWork.cause), /provider background work/);
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, source);
+      assert.equal((yield* orchestrator.getThreadShell(childId))?.projectId, source);
+      assert.isEmpty(
+        yield* sink
+          .readByCommandId({ commandId: CommandId.make("family-move-child-background") })
+          .pipe(Stream.runCollect),
+      );
+      providerWorkRunning = false;
+
       const applied = yield* move("apply");
       assert.equal((yield* move("apply")).sequence, applied.sequence);
+      const committed = yield* sink
+        .readByCommandId({ commandId: CommandId.make("family-move-apply") })
+        .pipe(Stream.runCollect);
+      assert.isTrue(
+        committed.some(
+          ({ event }) =>
+            event.type === "provider-session.detached" &&
+            event.threadId === childId &&
+            event.payload.providerSessionId === childSessionId,
+        ),
+      );
       const moved = yield* orchestrator.getThreadProjection(threadId);
       const child = yield* orchestrator.getThreadShell(childId);
       assert.equal(moved.thread.id, threadId);

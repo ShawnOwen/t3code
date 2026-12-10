@@ -6277,7 +6277,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const child = yield* projectionStore
           .getThreadRecords(
             childId,
-            ["runs", "runtimeRequests", "providerThreads", "contextTransfers", "subagents"],
+            [
+              "runs",
+              "runtimeRequests",
+              "providerSessions",
+              "providerThreads",
+              "contextTransfers",
+              "subagents",
+            ],
             { turnItemTypes: [] },
           )
           .pipe(mapDispatchError(command));
@@ -6309,28 +6316,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         children.push(child);
       }
 
-      for (const session of projection.providerSessions) {
-        if (session.status === "stopped" || session.status === "error") continue;
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
-          return yield* reject("Finish or stop provider background work before moving the thread.");
+      const family = [...children, projection];
+      const sessionsToDetach = new Map<ProviderSessionId, ThreadId>();
+      for (const moving of family) {
+        for (const session of moving.providerSessions) {
+          if (session.status === "stopped" || session.status === "error") continue;
+          if (yield* sessionHasBackgroundWork(session, moving.providerThreads)) {
+            return yield* reject(
+              "Finish or stop provider background work before moving the thread.",
+            );
+          }
+          if (!session.capabilities.sessions.supportsMultipleProviderThreadsPerSession) {
+            sessionsToDetach.set(session.id, moving.thread.id);
+          }
         }
-        if (!session.capabilities.sessions.supportsMultipleProviderThreadsPerSession) {
-          yield* dispatchProviderSessionDetach(
-            {
-              type: "provider-session.detach",
-              commandId: command.commandId,
-              threadId: thread.id,
-              providerSessionId: session.id,
-              reason: "Thread moved to another project.",
-            },
-            events,
-            effects,
-          );
-        }
+      }
+      for (const [providerSessionId, threadId] of sessionsToDetach) {
+        yield* dispatchProviderSessionDetach(
+          {
+            type: "provider-session.detach",
+            commandId: command.commandId,
+            threadId,
+            providerSessionId,
+            reason: "Thread moved to another project.",
+          },
+          events,
+          effects,
+        );
       }
       const now = yield* DateTime.now;
       const emitMove = emit(events, command);
-      for (const moving of [...children, projection]) {
+      for (const moving of family) {
         yield* emitMove({
           type: "thread.metadata-updated",
           threadId: moving.thread.id,
