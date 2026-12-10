@@ -44,9 +44,11 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 
 ## Move a thread to another project
 
-Open the thread menu and choose **Move to project**. Review the destination workspace before confirming. The thread keeps its link and history. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use.
+Open the thread menu, choose **Move to project**, and select an existing project in the same environment. Review the destination folder before confirming. This also works for an eligible **No project** thread. Use **Turn into project** if you want to make its scratch folder a new project.
 
-Move an idle, unarchived thread that uses the project root to another project in the same environment. Finish pending work and unbind scheduled tasks before moving. Threads tied to a worktree, pull request, guest share, or related thread require their existing workspace. Workspace files and old provider sessions stay in their original locations.
+The thread keeps its link and history, including completed subagents that shared its scratch folder. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use. Files and old provider sessions stay in their original locations.
+
+Finish or stop pending work and unbind scheduled tasks before moving an unarchived thread. Threads tied to a Git worktree, pull request, guest share, or other workspace-dependent relationship need their existing workspace.
 
 ## Settle, snooze, and archive
 

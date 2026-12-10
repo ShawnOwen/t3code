@@ -1096,21 +1096,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   });
   const projects = useProjects();
   const config = useEnvironmentServerConfig(thread.environmentId);
-  const canMoveThread = useEnvironmentScope(thread.environmentId, AuthSettingsWriteScope);
+  const canChangeProject = useEnvironmentScope(thread.environmentId, AuthSettingsWriteScope);
+  const canMoveThread =
+    canOperateThread &&
+    canChangeProject &&
+    config?.environment.capabilities.threadProjectMove === true;
+  const canMoveFromScratch = config?.environment.capabilities.threadProjectMoveFromScratch === true;
   const moveProjects = useMemo(
-    () =>
-      canOperateThread &&
-      canMoveThread &&
-      config?.environment.capabilities.threadProjectMove === true
-        ? threadMoveProjects(thread, projects)
-        : [],
-    [
-      canOperateThread,
-      canMoveThread,
-      config?.environment.capabilities.threadProjectMove,
-      projects,
-      thread,
-    ],
+    () => (canMoveThread ? threadMoveProjects(thread, projects, canMoveFromScratch) : []),
+    [canMoveThread, canMoveFromScratch, projects, thread],
   );
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [

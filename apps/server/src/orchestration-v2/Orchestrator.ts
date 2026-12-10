@@ -232,6 +232,8 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerConfig from "../config.ts";
+import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1720,6 +1722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const scratchRoot = scratchFolderRoot((yield* ServerConfig.ServerConfig).baseDir, path);
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
@@ -6122,11 +6125,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const isScratchNativeChild = (
+    root: OrchestrationV2AppThread,
+    child: Pick<
+      OrchestrationV2AppThread,
+      "lineage" | "creationSource" | "projectId" | "worktreePath"
+    >,
+  ) =>
+    child.lineage.rootThreadId === root.id &&
+    child.lineage.parentThreadId === root.id &&
+    isProviderNativeSubagentThread(child) &&
+    child.projectId === root.projectId &&
+    child.worktreePath === root.worktreePath;
+
+  const scratchMoveChildIds = Effect.fn("orchestrationV2.scratchMoveChildIds")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.project.move" }>,
+    thread: OrchestrationV2AppThread,
+  ) {
+    const folder = thread.worktreePath;
+    if (
+      folder === null ||
+      thread.branch !== null ||
+      thread.lineage.parentThreadId !== null ||
+      thread.lineage.rootThreadId !== thread.id
+    ) {
+      return null;
+    }
+    const source = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+    if (Option.isNone(source) || source.value.deletedAt !== null) return null;
+    const resolved = yield* Effect.all({
+      scratch: fileSystem.realPath(scratchRoot),
+      source: fileSystem.realPath(source.value.workspaceRoot),
+      folder: fileSystem.realPath(folder),
+      folderParent: fileSystem.realPath(path.dirname(folder)),
+      stat: fileSystem.stat(folder),
+    }).pipe(Effect.option);
+    if (
+      Option.isNone(resolved) ||
+      resolved.value.source !== resolved.value.scratch ||
+      resolved.value.folderParent !== resolved.value.scratch ||
+      resolved.value.folder !== path.join(resolved.value.scratch, path.basename(folder)) ||
+      resolved.value.stat.type !== "Directory" ||
+      (yield* fileSystem
+        .exists(path.join(resolved.value.folder, ".git"))
+        .pipe(Effect.orElseSucceed(() => true)))
+    ) {
+      return null;
+    }
+
+    const snapshot = yield* projectionStore
+      .getShellSnapshot({ worktreePath: folder })
+      .pipe(mapDispatchError(command));
+    const threads = [...snapshot.threads, ...snapshot.archivedThreads];
+    if (!threads.some((candidate) => candidate.id === thread.id)) return null;
+    const children = threads.filter((candidate) => candidate.id !== thread.id);
+    // Only the root and its direct native children may share this scratch folder.
+    if (!children.every((child) => isScratchNativeChild(thread, child))) return null;
+    return children.map((child) => child.id).sort();
+  });
+
   const dispatchThreadProjectMove = Effect.fn("orchestrationV2.dispatch.threadProjectMove")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "thread.project.move" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      lockedChildIds: ReadonlyArray<ThreadId>,
     ) {
       const reject = (cause: string) =>
         new OrchestratorDispatchError({
@@ -6154,8 +6217,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.deletedAt !== null || thread.archivedAt !== null) {
         return yield* reject("Only an unarchived thread can move to another project.");
       }
+      const childIds = yield* scratchMoveChildIds(command, thread);
+      const scratchChildren = new Set(childIds ?? []);
+      const taskChildren = new Set(
+        projection.subagents
+          .filter((task) => task.origin === "provider_native" && task.childThreadId !== null)
+          .map((task) => task.childThreadId),
+      );
       if (
-        thread.worktreePath !== null ||
+        (thread.worktreePath !== null && childIds === null) ||
+        (childIds !== null &&
+          (childIds.length !== lockedChildIds.length ||
+            childIds.some((id, index) => id !== lockedChildIds[index] || !taskChildren.has(id)))) ||
         thread.lineage.parentThreadId !== null ||
         thread.delegatedFrom !== undefined ||
         thread.workflowRun !== undefined ||
@@ -6164,7 +6237,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.branchPullRequest != null ||
         (thread.pullRequests?.length ?? 0) > 0 ||
         projection.subagents.some(
-          (task) => task.childThreadId !== null || isOrchestrationV2WorkActive(task.status),
+          (task) =>
+            isOrchestrationV2WorkActive(task.status) ||
+            (task.childThreadId !== null &&
+              (task.origin !== "provider_native" || !scratchChildren.has(task.childThreadId))),
         ) ||
         projection.contextTransfers.some((transfer) => transfer.status === "pending")
       ) {
@@ -6196,54 +6272,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Option.isNone(destination) || destination.value.type !== "Directory") {
         return yield* reject("The destination workspace directory is unavailable.");
       }
-      for (const session of projection.providerSessions) {
-        if (session.status === "stopped" || session.status === "error") continue;
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
-          return yield* reject("Finish or stop provider background work before moving the thread.");
-        }
-        if (!session.capabilities.sessions.supportsMultipleProviderThreadsPerSession) {
-          yield* dispatchProviderSessionDetach(
-            {
-              type: "provider-session.detach",
-              commandId: command.commandId,
-              threadId: thread.id,
-              providerSessionId: session.id,
-              reason: "Thread moved to another project.",
-            },
-            events,
-            effects,
+      const children = [];
+      for (const childId of scratchChildren) {
+        const child = yield* projectionStore
+          .getThreadRecords(
+            childId,
+            [
+              "runs",
+              "runtimeRequests",
+              "providerSessions",
+              "providerThreads",
+              "contextTransfers",
+              "subagents",
+            ],
+            { turnItemTypes: [] },
+          )
+          .pipe(mapDispatchError(command));
+        if (
+          !isScratchNativeChild(thread, child.thread) ||
+          child.thread.deletedAt !== null ||
+          child.thread.branch !== null ||
+          child.thread.delegatedFrom !== undefined ||
+          child.thread.workflowRun !== undefined ||
+          child.thread.guestShare != null ||
+          child.thread.linkedPullRequest != null ||
+          child.thread.branchPullRequest != null ||
+          (child.thread.pullRequests?.length ?? 0) > 0 ||
+          child.thread.limitRecovery != null ||
+          threadHasUnfinishedWork(child) ||
+          child.providerThreads.some(
+            (providerThread) => (providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+          ) ||
+          child.contextTransfers.some((transfer) => transfer.status === "pending") ||
+          child.subagents.some(
+            (task) => task.childThreadId !== null || isOrchestrationV2WorkActive(task.status),
+          ) ||
+          (yield* projectionStore.hasBoundSchedule(childId).pipe(mapDispatchError(command)))
+        ) {
+          return yield* reject(
+            "A scratch child still has work or a relationship that prevents moving it.",
           );
         }
+        children.push(child);
+      }
+
+      const family = [...children, projection];
+      const sessionsToDetach = new Map<ProviderSessionId, ThreadId>();
+      for (const moving of family) {
+        for (const session of moving.providerSessions) {
+          if (session.status === "stopped" || session.status === "error") continue;
+          if (yield* sessionHasBackgroundWork(session, moving.providerThreads)) {
+            return yield* reject(
+              "Finish or stop provider background work before moving the thread.",
+            );
+          }
+          if (!session.capabilities.sessions.supportsMultipleProviderThreadsPerSession) {
+            sessionsToDetach.set(session.id, moving.thread.id);
+          }
+        }
+      }
+      for (const [providerSessionId, threadId] of sessionsToDetach) {
+        yield* dispatchProviderSessionDetach(
+          {
+            type: "provider-session.detach",
+            commandId: command.commandId,
+            threadId,
+            providerSessionId,
+            reason: "Thread moved to another project.",
+          },
+          events,
+          effects,
+        );
       }
       const now = yield* DateTime.now;
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.metadata-updated",
-        threadId: thread.id,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          ...thread,
-          projectId: command.targetProjectId,
-          branch: null,
-          activeProviderThreadId: null,
-          workspaceMoveRunOrdinal: nextRunOrdinal(projection),
-          activeOrderKey: null,
-          pinOrderKey: null,
-          updatedAt: now,
-        },
-      });
-      yield* Ref.update(effects, (pending) => [
-        ...pending,
-        {
-          id: `effect:${command.commandId}:terminal.cleanup`,
-          commandId: command.commandId,
-          threadId: thread.id,
-          request: { type: "terminal.cleanup" },
-        } satisfies PendingOrchestrationEffectV2,
-      ]);
+      const emitMove = emit(events, command);
+      for (const moving of family) {
+        yield* emitMove({
+          type: "thread.metadata-updated",
+          threadId: moving.thread.id,
+          providerInstanceId: moving.thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...moving.thread,
+            projectId: command.targetProjectId,
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            workspaceMoveRunOrdinal: nextRunOrdinal(moving),
+            activeOrderKey: null,
+            pinOrderKey: null,
+            updatedAt: now,
+          },
+        });
+        yield* Ref.update(effects, (pending) => [
+          ...pending,
+          {
+            id:
+              moving.thread.id === thread.id
+                ? `effect:${command.commandId}:terminal.cleanup`
+                : `effect:${command.commandId}:terminal.cleanup:${moving.thread.id}`,
+            commandId: command.commandId,
+            threadId: moving.thread.id,
+            request: { type: "terminal.cleanup" },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+      }
     },
   );
 
@@ -16292,7 +16425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
-    sideChatIds: ReadonlyArray<ThreadId>,
+    relatedThreadIds: ReadonlyArray<ThreadId>,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -16430,7 +16563,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // The dispatch wrapper holds each side chat's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
-          ...(yield* Effect.forEach(sideChatIds, (threadId) =>
+          ...(yield* Effect.forEach(relatedThreadIds, (threadId) =>
             planDeletion({
               ...command,
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
@@ -16453,7 +16586,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
-        for (const threadId of sideChatIds) {
+        for (const threadId of relatedThreadIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
@@ -16534,7 +16667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchProviderSessionDetach(command, events, effects);
         break;
       case "thread.project.move":
-        yield* dispatchThreadProjectMove(command, events, effects);
+        yield* dispatchThreadProjectMove(command, events, effects, relatedThreadIds);
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
@@ -16835,10 +16968,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  /** `sideChatIds` are the live side chats a delete, archive, or unarchive cascades to, read under their locks. */
+  /** Related threads are locked before planning commands that affect more than one thread. */
   const dispatchWithReceiptEffect = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: OrchestrationV2ServerCommand,
-    sideChatIds: ReadonlyArray<ThreadId> = [],
+    relatedThreadIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
@@ -16892,7 +17025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    const plan = yield* dispatchOnce(command, relatedThreadIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -17191,6 +17324,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
+    }
+    if (command.type === "thread.project.move") {
+      return yield* threadDispatch.withLock(
+        command.threadId,
+        Effect.gen(function* () {
+          const thread = yield* findThread(command.threadId);
+          const childIds =
+            thread === null ? [] : ((yield* scratchMoveChildIds(command, thread)) ?? []);
+          return yield* childIds.reduce(
+            (locked, childId) => threadDispatch.withLock(childId, locked),
+            dispatchWithReceiptEffect(command, childIds),
+          );
+        }),
+      );
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
@@ -17992,6 +18139,7 @@ export const layer: Layer.Layer<
   | ProviderSwitchServiceV2
   | ProjectionStoreV2
   | RuntimePolicyV2
+  | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2

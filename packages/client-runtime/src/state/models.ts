@@ -41,13 +41,25 @@ export function threadMoveProjects(
     | "archivedAt"
   >,
   projects: ReadonlyArray<EnvironmentProject>,
+  scratchMoveSupported = false,
 ): ReadonlyArray<EnvironmentProject> {
   if (
     thread.archivedAt != null ||
-    thread.worktreePath != null ||
     thread.lineage.parentThreadId != null ||
     thread.delegatedFrom != null ||
     thread.workflowRun != null
+  ) {
+    return [];
+  }
+  if (
+    thread.worktreePath != null &&
+    (!scratchMoveSupported ||
+      !projects.some(
+        (project) =>
+          project.environmentId === thread.environmentId &&
+          project.id === thread.projectId &&
+          project.isScratch,
+      ))
   ) {
     return [];
   }

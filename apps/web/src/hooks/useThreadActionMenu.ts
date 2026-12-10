@@ -39,6 +39,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentSupportsThreadProjectMove,
+  readEnvironmentSupportsThreadProjectMoveFromScratch,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -140,7 +141,11 @@ export function useThreadActionMenu(input: {
     const moveProjects =
       readEnvironmentSupportsThreadProjectMove(threadRef.environmentId) &&
       readEnvironmentScope(threadRef.environmentId, AuthSettingsWriteScope)
-        ? threadMoveProjects(thread, projects)
+        ? threadMoveProjects(
+            thread,
+            projects,
+            readEnvironmentSupportsThreadProjectMoveFromScratch(threadRef.environmentId),
+          )
         : [];
     const items = buildThreadActionMenuItems({
       moveProjects,
