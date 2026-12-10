@@ -510,6 +510,58 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar thread menu", () => {
+  it("lists existing projects for a No project thread with a scratch folder", async () => {
+    const scratch = { ...project("scratch"), isScratch: true as const };
+    const destination = project("destination");
+    const thread = makeThreadFixture({
+      environmentId: scratch.environmentId,
+      id: ThreadId.make("scratch-thread"),
+      projectId: scratch.id,
+      title: "Scratch thread",
+      worktreePath: "/scratch/scratch-thread",
+    });
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useProjects).mockReturnValue([scratch, destination]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          scratch.environmentId,
+          {
+            environment: {
+              capabilities: { threadProjectMove: true, threadProjectMoveFromScratch: true },
+            },
+          } as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(scratch.environmentId, scratch.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await userEvent.click(screen.getByText("Scratch thread").first(), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const items = show.mock.lastCall?.[0] as ReadonlyArray<{ id: string; children?: unknown }>;
+    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:destination", label: "destination", detail: "/projects/destination" },
+    ]);
+  });
+
   it("tells the menu whether the keyboard opened it", async () => {
     const activeProject = project("active");
     const thread = threadShell(activeProject.id, 0);

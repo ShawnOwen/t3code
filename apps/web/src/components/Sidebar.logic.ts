@@ -1140,7 +1140,6 @@ export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@t3tools/c
 export {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
-  threadNeedsApproval,
 } from "@t3tools/client-runtime/state/thread-inbox";
 
 export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";

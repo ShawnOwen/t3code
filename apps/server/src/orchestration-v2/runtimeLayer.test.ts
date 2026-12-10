@@ -1388,7 +1388,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(McpProviderSessions.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
+  Layer.provideMerge(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
@@ -13164,6 +13164,172 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 });
 
 it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
+  it.effect("moves an idle scratch family with its original history and destination cwd", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const scratch = `${config.baseDir}/scratch`;
+      const folder = `${scratch}/owned-thread-folder`;
+      const artifact = `${folder}/saved-note.txt`;
+      const destinationRoot = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(folder, { recursive: true });
+      yield* fileSystem.writeFileString(artifact, "Keep scratch files");
+      const source = ProjectId.make("family-source");
+      const destination = ProjectId.make("family-destination");
+      for (const [projectId, workspaceRoot] of [
+        [source, scratch],
+        [destination, destinationRoot],
+      ] as const) {
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}-create`),
+          projectId,
+          title: projectId,
+          workspaceRoot,
+        });
+      }
+      const threadId = ThreadId.make("family-source-root");
+      const childId = ThreadId.make("family-source-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("family-create-root"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: source,
+        title: "Scratch history",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: folder,
+      });
+      const send = (text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(text),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: MessageId.make(text),
+          text,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+      yield* send("family-message-before");
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      const run = parent.runs[0]!;
+      const now = yield* DateTime.now;
+      const task = {
+        id: NodeId.make("family-task"),
+        threadId,
+        runId: run.id,
+        parentNodeId: run.rootNodeId!,
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: modelSelection.instanceId,
+        providerThreadId: null,
+        childThreadId: childId,
+        nativeTaskRef: null,
+        prompt: "Scratch child work",
+        title: "Scratch child",
+        model: null,
+        status: "running",
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      } as const;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("family-create-child"),
+            type: "thread.created",
+            threadId: childId,
+            providerInstanceId: parent.thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...parent.thread,
+              id: childId,
+              createdBy: "agent",
+              creationSource: "provider",
+              title: "Scratch child",
+              lineage: {
+                parentThreadId: threadId,
+                relationshipToParent: "subagent",
+                rootThreadId: threadId,
+              },
+              activeProviderThreadId: null,
+            },
+          },
+          {
+            id: EventId.make("family-complete-root-run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+          {
+            id: EventId.make("family-task-running"),
+            type: "subagent.updated",
+            threadId,
+            occurredAt: now,
+            payload: task,
+          },
+        ],
+      });
+      const move = (suffix: string) =>
+        orchestrator.dispatch({
+          type: "thread.project.move",
+          commandId: CommandId.make(`family-move-${suffix}`),
+          threadId,
+          expectedProjectId: source,
+          targetProjectId: destination,
+        });
+      const rejected = yield* move("busy").pipe(Effect.flip);
+      assert.match(String(rejected.cause), /relationship/);
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, source);
+      assert.equal((yield* orchestrator.getThreadShell(childId))?.projectId, source);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("family-task-completed"),
+            type: "subagent.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...task, status: "completed", result: "Done", completedAt: now },
+          },
+        ],
+      });
+
+      const applied = yield* move("apply");
+      assert.equal((yield* move("apply")).sequence, applied.sequence);
+      const moved = yield* orchestrator.getThreadProjection(threadId);
+      const child = yield* orchestrator.getThreadShell(childId);
+      assert.equal(moved.thread.id, threadId);
+      assert.equal(moved.thread.projectId, destination);
+      assert.isNull(moved.thread.worktreePath);
+      assert.equal(moved.messages[0]?.text, "family-message-before");
+      assert.equal(moved.subagents[0]?.childThreadId, childId);
+      assert.equal(moved.subagents[0]?.result, "Done");
+      assert.equal(child?.projectId, destination);
+      assert.isNull(child?.worktreePath);
+      assert.equal(child?.lineage.parentThreadId, threadId);
+      assert.equal(yield* fileSystem.readFileString(artifact), "Keep scratch files");
+
+      yield* send("family-message-after");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        after.checkpointScopes.find((scope) => scope.runId === after.runs[1]?.id)?.cwd,
+        destinationRoot,
+      );
+    }),
+  );
+
   it.effect("preserves history and starts a different provider thread in the destination", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
