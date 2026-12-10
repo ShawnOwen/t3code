@@ -46,9 +46,9 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 
 Open the thread menu, choose **Move to project**, and select an existing project in the same environment. Review the destination folder before confirming. This also works for an eligible **No project** thread. Use **Turn into project** if you want to make its scratch folder a new project.
 
-The thread keeps its link and history, including completed subagents that shared its scratch folder. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use. Files and old provider sessions stay in their original locations.
+The thread keeps its link and history, including completed subagents that shared its scratch folder. A No project thread also keeps its linked PRs and their watch settings. Its next message starts a fresh provider conversation in the destination project root, so restate any context you want the agent to use. Files and old provider sessions stay in their original locations.
 
-Finish or stop pending work and unbind scheduled tasks before moving an unarchived thread. Threads tied to a Git worktree, pull request, guest share, or other workspace-dependent relationship need their existing workspace.
+Finish or stop pending work and unbind scheduled tasks before moving an unarchived thread. Threads tied to a Git worktree, a branch pull request, a guest share, or another workspace-dependent relationship need their existing workspace. Threads already in a project must have no linked PRs to move.
 
 ## Settle, snooze, and archive
 
