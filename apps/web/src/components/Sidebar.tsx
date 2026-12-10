@@ -2655,7 +2655,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const moveProjects =
           serverConfigs.get(thread.environmentId)?.environment.capabilities.threadProjectMove ===
             true && readEnvironmentScope(thread.environmentId, AuthSettingsWriteScope)
-            ? threadMoveProjects(thread, projects)
+            ? threadMoveProjects(
+                thread,
+                projects,
+                serverConfigs.get(thread.environmentId)?.environment.capabilities
+                  .threadProjectMoveFromScratch === true,
+              )
             : [];
         const threadProjectGroup =
           projectGroupsRef.current.find((project) =>

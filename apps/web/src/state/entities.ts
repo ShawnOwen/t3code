@@ -377,6 +377,15 @@ export function readEnvironmentSupportsThreadProjectMove(environmentId: Environm
   );
 }
 
+export function readEnvironmentSupportsThreadProjectMoveFromScratch(
+  environmentId: EnvironmentId,
+): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadProjectMoveFromScratch === true
+  );
+}
+
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

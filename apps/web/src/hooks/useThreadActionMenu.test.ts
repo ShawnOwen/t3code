@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   moveSupported: false,
+  scratchMoveSupported: false,
+  projectId: "project",
+  worktreePath: null as string | null,
   projectWriteGranted: false,
   completed: deferred<void>(),
   show: vi.fn<
@@ -55,19 +58,20 @@ vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readEnvironmentSupportsThreadProjectMove: () => state.moveSupported,
+  readEnvironmentSupportsThreadProjectMoveFromScratch: () => state.scratchMoveSupported,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
-    projectId: "project",
+    projectId: state.projectId,
     title: "Thread",
     branch: "main",
-    worktreePath: null,
+    worktreePath: state.worktreePath,
     lineage: { parentThreadId: null },
     runtime: null,
     latestRun: null,
   }),
   useProjects: () => [
-    { id: "project", environmentId: "secondary" },
+    { id: "project", environmentId: "secondary", title: "Project", workspaceRoot: "/project" },
     { id: "destination", environmentId: "secondary", title: "Destination", workspaceRoot: "/dest" },
     { id: "remote", environmentId: "primary", title: "Remote", workspaceRoot: "/remote" },
     { id: "archived", environmentId: "secondary", archivedAt: "2026-11-28T00:00:00Z" },
@@ -176,6 +180,9 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.moveSupported = false;
+  state.scratchMoveSupported = false;
+  state.projectId = "project";
+  state.worktreePath = null;
   state.projectWriteGranted = false;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
@@ -224,6 +231,43 @@ describe("thread menu project moves", () => {
     ]);
     await state.completed.promise;
     expect(state.effects).toEqual(["moveThreadToProject"]);
+  });
+
+  it("offers an existing project for a No project thread with its own folder", async () => {
+    state.moveSupported = true;
+    state.scratchMoveSupported = true;
+    state.projectWriteGranted = true;
+    state.granted.add("secondary");
+    state.projectId = "scratch";
+    state.worktreePath = "/scratch/thread";
+
+    state.show.mockResolvedValue("move-to-project:destination");
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
+      { id: "move-to-project:project", label: "Project", detail: "/project" },
+      { id: "move-to-project:destination", label: "Destination", detail: "/dest" },
+    ]);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["moveThreadToProject"]);
+  });
+
+  it("keeps the move hidden for worktrees and for scratch threads on older hosts", () => {
+    state.moveSupported = true;
+    state.projectWriteGranted = true;
+    state.granted.add("secondary");
+    state.projectId = "scratch";
+    state.worktreePath = "/scratch/thread";
+    const hasMove = () => {
+      createMenu().openMenu(position);
+      return state.show.mock.lastCall?.[0].some((item) => item.id === "move-to-project");
+    };
+    expect(hasMove()).toBe(false);
+
+    state.scratchMoveSupported = true;
+    state.projectId = "project";
+    state.worktreePath = "/project/worktree";
+    expect(hasMove()).toBe(false);
   });
 
   it("hides moves when the connection cannot change project settings", () => {
