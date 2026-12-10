@@ -6235,7 +6235,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.guestShare != null ||
         thread.linkedPullRequest != null ||
         thread.branchPullRequest != null ||
-        (thread.pullRequests?.length ?? 0) > 0 ||
+        // A managed scratch thread's explicit PR links and watch state follow its stable ID.
+        (childIds === null && (thread.pullRequests?.length ?? 0) > 0) ||
         projection.subagents.some(
           (task) =>
             isOrchestrationV2WorkActive(task.status) ||
@@ -6297,7 +6298,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           child.thread.guestShare != null ||
           child.thread.linkedPullRequest != null ||
           child.thread.branchPullRequest != null ||
-          (child.thread.pullRequests?.length ?? 0) > 0 ||
           child.thread.limitRecovery != null ||
           threadHasUnfinishedWork(child) ||
           child.providerThreads.some(

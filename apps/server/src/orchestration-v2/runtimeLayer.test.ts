@@ -13306,6 +13306,53 @@ it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
         ],
       });
 
+      for (const { number, until } of [
+        { number: 42, until: "merged" },
+        { number: 43, until: "checks" },
+      ] as const) {
+        const key = { host: "github.com", repository: "example/scratch-target", number };
+        const url = `https://github.com/example/scratch-target/pull/${number}`;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`family-watch-${number}`),
+          threadId,
+          ...key,
+          watching: true,
+          until,
+          link: { url, source: "agent" },
+        });
+        const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+          (link) => link.number === number,
+        )?.watch;
+        assert.isDefined(watch);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`family-watch-progress-${number}`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: { ...watch, headSha: "observed-head", remarkIds: ["observed-remark"], wakes: 1 },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("family-child-pr-link"),
+        threadId: childId,
+        host: "github.com",
+        repository: "example/scratch-target",
+        number: 42,
+        url: "https://github.com/example/scratch-target/pull/42",
+        source: "created",
+      });
+      const rootLinks = (yield* orchestrator.getThreadShell(threadId))?.pullRequests;
+      const childLinks = (yield* orchestrator.getThreadShell(childId))?.pullRequests;
+      assert.isTrue(rootLinks?.every((link) => link.watch !== undefined));
+      assert.deepEqual(
+        rootLinks?.map((link) => link.watch?.until ?? "checks"),
+        ["merged", "checks"],
+      );
+      assert.lengthOf(childLinks ?? [], 1);
+
       const childSessionId = ProviderSessionId.make("family-child-session");
       const childSession = {
         id: childSessionId,
@@ -13385,6 +13432,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
       assert.equal(child?.projectId, destination);
       assert.isNull(child?.worktreePath);
       assert.equal(child?.lineage.parentThreadId, threadId);
+      assert.deepEqual(moved.thread.pullRequests, rootLinks);
+      assert.deepEqual(child?.pullRequests, childLinks);
       assert.equal(yield* fileSystem.readFileString(artifact), "Keep scratch files");
 
       yield* send("family-message-after");
