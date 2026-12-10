@@ -515,6 +515,7 @@ export function layerWithRegistry<Error>(
         layerProviderSessionManagerProvided,
         layerProviderSwitchServiceProvided,
         layerRunExecutionServiceProvided,
+        layerServerConfig,
         layerServerSettings,
         ThreadForkService.layer,
       ),
