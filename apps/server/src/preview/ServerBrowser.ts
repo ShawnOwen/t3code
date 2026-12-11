@@ -88,6 +88,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import { fleetResourceAdmission, fleetResourceExpired } from "./FleetResourceAdmission.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -704,6 +705,7 @@ const CLIPBOARD_SCRIPT = `(() => {
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const fleetResourceCommand = (yield* HostProcess.Environment).T3_FLEET_RESOURCE_COMMAND;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -2071,6 +2073,9 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           if (input.automationOwner !== undefined) {
+            const admission = await fleetResourceAdmission(fleetResourceCommand, "browser-tab");
+            if ("reason" in admission)
+              throw new BrowserControlInterrupted({ message: admission.reason });
             while (
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
@@ -2080,6 +2085,10 @@ const make = Effect.gen(function* () {
               await freeIdleAgentSlot(input.automationOwner);
             }
             assertTabCapacity(input.automationOwner);
+            if (fleetResourceExpired(admission.validUntil))
+              throw new BrowserControlInterrupted({
+                message: "Fleet resource admission expired. Retry the open.",
+              });
           }
           pendingTabs.set(key, reservation);
         },
@@ -2475,6 +2484,8 @@ const make = Effect.gen(function* () {
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
       if (tab.recording) return tab.recording;
+      const admission = await fleetResourceAdmission(fleetResourceCommand, "screen-capture");
+      if ("reason" in admission) throw new BrowserControlInterrupted({ message: admission.reason });
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
       try {
