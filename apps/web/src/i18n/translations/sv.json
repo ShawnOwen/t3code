@@ -13085,7 +13085,6 @@
     " till i Länkade objekt"
   ],
   "717c1c47a852a1a5": "Pausa uppläsningen",
-  "0eceb5780908eb6c": "Läs upp",
   "3ee98da81538c6de": "Det gick inte att spela upp uppläsningen.",
   "95435f0b59cb2193": "Ljudförhandsvisning",
   "4a12506938295127": "Ange {field} först.",
@@ -13181,13 +13180,19 @@
   "9429f8ff8866edac": "Processor",
   "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
   "f83a8e1234105a07": "Move to project",
-  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
-  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
   "0c271911b4353bd1": "Could not move thread",
   "47a1287e687fc71d": "Trådvy (aktiv)",
   "42b926e0785607db": "Trådvy",
   "3f0d83b200c1d946": "Inga olästa trådar",
   "862fea90963b722b": "Senaste först",
-  "ee96298a2d03065d": "Endast olästa"
+  "ee96298a2d03065d": "Endast olästa",
+  "8c9cb890056dbc1b": "Flytta tråd till projekt",
+  "6837963e9a802a65": "Aktuell mapp",
+  "cd64c086466eff6a": "Sök efter projektnamn eller mapp",
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "8f83c59585aa89ba": "Målet har ändrats. Välj ett projekt igen.",
+  "3792540a9ba107e9": "Historiken följer med tråden. Filerna ligger kvar. Nästa meddelande startar en ny leverantörssession i det valda projektet.",
+  "0f5f6453dfa0bde3": "Läs upp senaste svaret",
+  "c9bfce5d6b2b4a7f": "Pausa eller återuppta"
 }

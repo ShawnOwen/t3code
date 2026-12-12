@@ -368,7 +368,10 @@ export function useThreadActions() {
     expectedProjectId: ProjectId,
     destination: EnvironmentProject,
   ) => {
-    if (!readEnvironmentScope(target.environmentId, AuthSettingsWriteScope)) {
+    if (
+      !readEnvironmentScope(target.environmentId, AuthSettingsWriteScope) ||
+      !readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
+    ) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -378,22 +381,23 @@ export function useThreadActions() {
       );
       return;
     }
-    const api = readLocalApi();
-    if (!api) return;
-    const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(
-        [
-          m(msg('Move thread to "{project}"?', { project: destination.title })),
-          destination.workspaceRoot,
-          m(
-            msg(
-              "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
-            ),
-          ),
-        ].join("\n"),
-      ),
-    );
-    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    const current = readProject(scopeProjectRef(target.environmentId, destination.id));
+    if (
+      !current ||
+      current.archivedAt ||
+      current.isScratch ||
+      current.workspaceRoot !== destination.workspaceRoot ||
+      current.title !== destination.title
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not move thread")),
+          description: m(msg("The destination changed. Choose a project again.")),
+        }),
+      );
+      return;
+    }
     const result = await moveThread({
       environmentId: target.environmentId,
       input: {

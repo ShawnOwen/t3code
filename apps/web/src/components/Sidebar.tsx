@@ -11,6 +11,7 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
+import { openMoveThreadDialog } from "./MoveThreadDialog";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -2867,7 +2868,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              moveProjects,
+              canMoveToProject: moveProjects.length > 0,
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2901,11 +2902,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        const moveProject = moveProjects.find(
-          (project) => clicked.value === `move-to-project:${project.id}`,
-        );
-        if (moveProject) {
-          await moveThreadToProject(threadRef, thread.projectId, moveProject);
+        if (clicked.value === "move-to-project") {
+          if (moveProjects.length && threadRuntimeCanArchive(thread.runtime)) {
+            openMoveThreadDialog(thread, projects, moveProjects, (destination) =>
+              moveThreadToProject(threadRef, thread.projectId, destination),
+            );
+          }
           return;
         }
         switch (clicked.value) {

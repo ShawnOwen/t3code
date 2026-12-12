@@ -13086,7 +13086,6 @@
     " more in Linked items"
   ],
   "717c1c47a852a1a5": "Pause narration",
-  "0eceb5780908eb6c": "Read aloud",
   "3ee98da81538c6de": "Could not play narration.",
   "95435f0b59cb2193": "Audio preview",
   "4a12506938295127": "Enter the {field} first.",
@@ -13182,13 +13181,19 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "Work waits for a free CPU or for the disk, so agents run slowly.",
   "f83a8e1234105a07": "Move to project",
-  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
-  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
   "0c271911b4353bd1": "Could not move thread",
   "47a1287e687fc71d": "Thread view (active)",
   "42b926e0785607db": "Thread view",
   "3f0d83b200c1d946": "No unread threads",
   "862fea90963b722b": "Most recent",
-  "ee96298a2d03065d": "Unread only"
+  "ee96298a2d03065d": "Unread only",
+  "8c9cb890056dbc1b": "Move thread to project",
+  "6837963e9a802a65": "Current folder",
+  "cd64c086466eff6a": "Search by project name or folder",
+  "dbdefddd97dbdbac": "Move thread",
+  "8f83c59585aa89ba": "The destination changed. Choose a project again.",
+  "3792540a9ba107e9": "History stays with the thread. Files stay in place. The next turn starts a new provider session in the selected project.",
+  "0f5f6453dfa0bde3": "Read latest reply",
+  "c9bfce5d6b2b4a7f": "Pause or resume"
 }

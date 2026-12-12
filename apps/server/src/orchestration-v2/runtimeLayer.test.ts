@@ -13436,11 +13436,50 @@ it.layer(layerSharedApplicationDataPlaneTest)("thread project move", (it) => {
       assert.deepEqual(child?.pullRequests, childLinks);
       assert.equal(yield* fileSystem.readFileString(artifact), "Keep scratch files");
 
+      // Project-root threads and native children can retain different branch labels after checkout.
+      const nextProject = ProjectId.make("family-next-project");
+      const nextRoot = yield* fileSystem.makeTempDirectoryScoped();
+      yield* projects.create({
+        commandId: CommandId.make("family-next-create"),
+        projectId: nextProject,
+        title: nextProject,
+        workspaceRoot: nextRoot,
+      });
+      const childBefore = yield* orchestrator.getThreadProjection(childId);
+      yield* sink.write({
+        events: [moved.thread, childBefore.thread].map((thread) => ({
+          id: EventId.make(`family-branch-${thread.id}`),
+          type: "thread.metadata-updated" as const,
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, branch: thread.id === threadId ? "main" : "feature" },
+        })),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.project.move",
+        commandId: CommandId.make("family-project-move"),
+        threadId,
+        expectedProjectId: destination,
+        targetProjectId: nextProject,
+      });
+      const relocated = yield* orchestrator.getThreadProjection(threadId);
+      const relocatedChild = yield* orchestrator.getThreadShell(childId);
+      assert.equal(relocated.thread.projectId, nextProject);
+      assert.equal(relocatedChild?.projectId, nextProject);
+      assert.isNull(relocated.thread.branch);
+      assert.isNull(relocatedChild?.branch);
+      assert.deepEqual(relocated.messages, moved.messages);
+      assert.deepEqual(relocated.subagents, moved.subagents);
+      assert.deepEqual(relocatedChild?.lineage, child?.lineage);
+      assert.deepEqual(relocated.thread.pullRequests, rootLinks);
+      assert.deepEqual(relocatedChild?.pullRequests, childLinks);
+
       yield* send("family-message-after");
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         after.checkpointScopes.find((scope) => scope.runId === after.runs[1]?.id)?.cwd,
-        destinationRoot,
+        nextRoot,
       );
     }),
   );

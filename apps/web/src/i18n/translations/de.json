@@ -13078,7 +13078,6 @@
     " weitere unter Verknüpfte Elemente"
   ],
   "717c1c47a852a1a5": "Vorlesen pausieren",
-  "0eceb5780908eb6c": "Vorlesen",
   "3ee98da81538c6de": "Die Vertonung konnte nicht abgespielt werden.",
   "95435f0b59cb2193": "Audiovorschau",
   "4a12506938295127": "Gib zuerst {field} ein.",
@@ -13174,13 +13173,19 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "f83a8e1234105a07": "Move to project",
-  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
-  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
   "0c271911b4353bd1": "Could not move thread",
   "47a1287e687fc71d": "Thread-Ansicht (aktiv)",
   "42b926e0785607db": "Thread-Ansicht",
   "3f0d83b200c1d946": "Keine ungelesenen Threads",
   "862fea90963b722b": "Neueste zuerst",
-  "ee96298a2d03065d": "Nur ungelesene"
+  "ee96298a2d03065d": "Nur ungelesene",
+  "8c9cb890056dbc1b": "Thread in Projekt verschieben",
+  "6837963e9a802a65": "Aktueller Ordner",
+  "cd64c086466eff6a": "Nach Projektname oder Ordner suchen",
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "8f83c59585aa89ba": "Das Ziel hat sich geändert. Wähle erneut ein Projekt aus.",
+  "3792540a9ba107e9": "Der Verlauf bleibt beim Thread. Dateien bleiben am bisherigen Ort. Die nächste Nachricht startet eine neue Anbietersitzung im ausgewählten Projekt.",
+  "0f5f6453dfa0bde3": "Letzte Antwort vorlesen",
+  "c9bfce5d6b2b4a7f": "Pausieren oder fortsetzen"
 }
