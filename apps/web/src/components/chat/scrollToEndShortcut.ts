@@ -1,3 +1,5 @@
+import { scrollToEndShortcut as shortcut } from "../../chatShortcuts";
+
 // The Quote event has a single metaKey flag. The modifier events identify the side.
 export function installScrollToEndShortcut(target: Window, scroll: () => void) {
   let right = false;
@@ -8,12 +10,12 @@ export function installScrollToEndShortcut(target: Window, scroll: () => void) {
   }
   function onKey(event: KeyboardEvent) {
     const down = event.type === "keydown";
-    if (event.code === "MetaRight") right = down;
+    if (event.code === shortcut.modifier) right = down;
     if (event.code === "MetaLeft") left = down;
     if (!event.metaKey) clear();
     if (
       !down ||
-      event.code !== "Quote" ||
+      event.code !== shortcut.code ||
       !right ||
       left ||
       event.altKey ||

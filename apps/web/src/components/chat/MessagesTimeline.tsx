@@ -7,6 +7,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import { hasMacChatShortcuts } from "../../chatShortcuts";
+import { installReadAloudShortcut } from "../../speech/readAloudShortcut";
+import { useReadAloudFailure } from "./MessageReadAloudButton";
+import { stopMessageReadAloud, toggleLatestReadAloud } from "../../speech/messageReadAloud";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
@@ -446,6 +450,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const canvas = useChatCanvas();
   const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const onReadAloudFailure = useReadAloudFailure();
+  const toggleLatest = useStableCallback(() =>
+    toggleLatestReadAloud(routeThreadKey, timelineEntries, onReadAloudFailure),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the desktop keyboard listener and speech queue to this thread.
+  useEffect(() => {
+    const dispose = hasMacChatShortcuts()
+      ? installReadAloudShortcut(window, toggleLatest)
+      : undefined;
+    return () => {
+      dispose?.();
+      stopMessageReadAloud(routeThreadKey);
+    };
+  }, [routeThreadKey, toggleLatest]);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
