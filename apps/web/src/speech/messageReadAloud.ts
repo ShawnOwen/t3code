@@ -1,9 +1,12 @@
+import type { TimelineEntry } from "../session-logic";
 import { messageSpeechChunks } from "./messageSpeechText";
 
-type ReadAloudFailure = "no-text" | "no-voice" | "playback";
+export type ReadAloudFailure = "no-text" | "no-voice" | "playback";
 type SpeechSession = {
   threadKey: string;
   messageId: string;
+  paused?: boolean;
+  pendingChunk?: () => void;
   utterance?: SpeechSynthesisUtterance;
   stopWaitingForVoices?: () => void;
 };
@@ -41,6 +44,36 @@ export function stopMessageReadAloud(threadKey?: string) {
   if (speech.utterance) window.speechSynthesis.cancel();
 }
 
+export function toggleLatestReadAloud(
+  threadKey: string,
+  entries: readonly TimelineEntry[],
+  onFailure: (failure: ReadAloudFailure) => void,
+) {
+  const speech = activeSpeech;
+  if (speech?.threadKey === threadKey) {
+    speech.paused = !speech.paused;
+    if (speech.paused) {
+      if (speech.utterance) window.speechSynthesis.pause();
+    } else {
+      const pending = speech.pendingChunk;
+      delete speech.pendingChunk;
+      if (speech.utterance || window.speechSynthesis.paused) window.speechSynthesis.resume();
+      pending?.();
+    }
+    return;
+  }
+  const latest = entries.findLast(
+    (entry) =>
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      entry.message.text.trim().length > 0,
+  );
+  if (latest?.kind === "message") {
+    toggleMessageReadAloud(threadKey, latest.message.id, latest.message.text, onFailure);
+  }
+}
+
 export function toggleMessageReadAloud(
   threadKey: string,
   messageId: string,
@@ -75,12 +108,20 @@ export function toggleMessageReadAloud(
       setActiveSpeech(null);
       return;
     }
+    // Voice discovery or a chunk boundary can complete while paused.
+    if (speech.paused) {
+      speech.pendingChunk = () => speakChunk(voice, index);
+      return;
+    }
     const utterance = new SpeechSynthesisUtterance(chunk);
     speech.utterance = utterance;
     utterance.voice = voice;
     utterance.lang = voice.lang;
     utterance.onend = () => {
-      if (activeSpeech === speech && speech.utterance === utterance) speakChunk(voice, index + 1);
+      if (activeSpeech === speech && speech.utterance === utterance) {
+        delete speech.utterance;
+        speakChunk(voice, index + 1);
+      }
     };
     utterance.onerror = () => {
       if (speech.utterance === utterance) fail("playback");
