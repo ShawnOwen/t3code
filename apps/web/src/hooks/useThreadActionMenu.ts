@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { openMoveThreadDialog } from "../components/MoveThreadDialog";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -152,7 +153,7 @@ export function useThreadActionMenu(input: {
             )
           : [];
       const items = buildThreadActionMenuItems({
-        moveProjects,
+        canMoveToProject: moveProjects.length > 0,
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canFind: onFind !== undefined,
         branch: thread.branch ?? null,
@@ -199,11 +200,12 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
-      const moveProject = moveProjects.find(
-        (project) => action === `move-to-project:${project.id}`,
-      );
-      if (moveProject) {
-        await moveThreadToProject(threadRef, thread.projectId, moveProject);
+      if (action === "move-to-project") {
+        if (moveProjects.length && threadRuntimeCanArchive(thread.runtime)) {
+          openMoveThreadDialog(thread, projects, moveProjects, (destination) =>
+            moveThreadToProject(threadRef, thread.projectId, destination),
+          );
+        }
         return;
       }
       const reportFailure = async (

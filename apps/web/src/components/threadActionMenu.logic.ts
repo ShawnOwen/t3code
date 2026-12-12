@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ProjectId } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
@@ -10,7 +10,6 @@ export type ThreadActionMenuId =
   | "filter-by-project"
   | "turn-into-project"
   | "move-to-project"
-  | `move-to-project:${string}`
   | "project-settings"
   | "pin"
   | "unpin"
@@ -125,11 +124,7 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  readonly moveProjects?: ReadonlyArray<{
-    readonly id: ProjectId;
-    readonly title: string;
-    readonly workspaceRoot: string;
-  }>;
+  readonly canMoveToProject?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -251,18 +246,13 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.moveProjects?.length
+    ...(state.canMoveToProject
       ? [
           {
             id: "move-to-project" as const,
             label: resolve(msg("Move to project")),
             icon: "folder-tree",
             disabled: state.isRunning,
-            children: state.moveProjects.map((project) => ({
-              id: `move-to-project:${project.id}` as const,
-              label: project.title,
-              detail: project.workspaceRoot,
-            })),
           },
         ]
       : []),
