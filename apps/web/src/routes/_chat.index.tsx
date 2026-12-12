@@ -5,6 +5,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { startupSelection, selectStartupThread } from "../startupThread";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -40,6 +41,7 @@ function IndexDraftLanding() {
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
+  const [saved] = useState(() => startupSelection(router));
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
@@ -59,6 +61,21 @@ function IndexDraftLanding() {
     if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
       return;
     }
+    if (saved !== null && attempt === 0) {
+      const target = selectStartupThread(threads, saved);
+      if (target && (saved || bootstrapped)) {
+        startedAttemptRef.current = attempt;
+        void router
+          .navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId: target.environmentId, threadId: target.id },
+            replace: true,
+          })
+          .catch(() => setStartState({ failed: false, retryRequest: 1 }));
+        return;
+      }
+      if (!bootstrapped) return;
+    }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
     if (readProject(projectRef) === null) {
       return;
@@ -73,7 +90,7 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, bootstrapped, router, saved, threads]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

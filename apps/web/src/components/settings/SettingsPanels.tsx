@@ -50,6 +50,8 @@ import {
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { REOPEN_LAST_THREAD } from "../../startupThread";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
 import {
@@ -824,6 +826,7 @@ function AutoSettleDaysInput({
 }
 
 export function GeneralSettingsPanel() {
+  const [reopenLast, setReopenLast] = useLocalStorage(REOPEN_LAST_THREAD, true, Schema.Boolean);
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
@@ -838,6 +841,21 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      {isElectron ? (
+        <SettingsSection id="startup" title={gt("General")}>
+          <SettingsRow
+            {...setting("reopen-last-thread")}
+            description={<T>Return to the last conversation you viewed on this device.</T>}
+            control={
+              <Switch
+                checked={reopenLast}
+                onCheckedChange={setReopenLast}
+                aria-label={gt("Reopen last thread on startup")}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
       <SettingsSection id="notifications" title={gt("Notifications")}>
         <NotificationSettings />
         <SettingsRow
