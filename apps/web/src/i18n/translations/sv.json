@@ -13194,5 +13194,8 @@
   "8f83c59585aa89ba": "Målet har ändrats. Välj ett projekt igen.",
   "3792540a9ba107e9": "Historiken följer med tråden. Filerna ligger kvar. Nästa meddelande startar en ny leverantörssession i det valda projektet.",
   "0f5f6453dfa0bde3": "Läs upp senaste svaret",
-  "c9bfce5d6b2b4a7f": "Pausa eller återuppta"
+  "c9bfce5d6b2b4a7f": "Pausa eller återuppta",
+  "336232ab88900440": "Öppna den senaste tråden igen vid start",
+  "c9c45a75a5eb7696": "Återgå till den senaste konversationen du visade på den här enheten.",
+  "a8033fbc87736cd4": "start återställ återuppta session omstart öppna igen"
 }

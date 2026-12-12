@@ -13195,5 +13195,8 @@
   "7b2b20c968bc46ba": "This message has no text to read aloud.",
   "81315c959bdac999": "No on-device speech voice is available.",
   "780da7657c53f61e": "Could not read the message aloud.",
-  "f6737ab2f0520c04": "Stop reading aloud"
+  "f6737ab2f0520c04": "Stop reading aloud",
+  "336232ab88900440": "Otwórz ponownie ostatni wątek przy uruchomieniu",
+  "c9c45a75a5eb7696": "Wróć do ostatniej rozmowy wyświetlonej na tym urządzeniu.",
+  "a8033fbc87736cd4": "uruchamianie przywróć wznów sesja restart otwórz ponownie"
 }

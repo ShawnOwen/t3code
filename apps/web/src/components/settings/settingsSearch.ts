@@ -964,6 +964,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["ask before delete stop process shell console history"],
   },
   {
+    id: "reopen-last-thread",
+    title: msg("Reopen last thread on startup"),
+    to: "/settings/general",
+    searchTerms: [msg("startup restore resume session restart reopen")],
+    desktopOnly: true,
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",

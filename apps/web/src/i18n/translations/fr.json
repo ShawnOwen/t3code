@@ -13187,5 +13187,8 @@
   "8f83c59585aa89ba": "La destination a changé. Choisissez à nouveau un projet.",
   "3792540a9ba107e9": "Le fil conserve son historique. Les fichiers restent en place. Le prochain échange ouvrira une nouvelle session du fournisseur dans le projet sélectionné.",
   "0f5f6453dfa0bde3": "Lire la dernière réponse",
-  "c9bfce5d6b2b4a7f": "Mettre en pause ou reprendre"
+  "c9bfce5d6b2b4a7f": "Mettre en pause ou reprendre",
+  "336232ab88900440": "Rouvrir le dernier fil au démarrage",
+  "c9c45a75a5eb7696": "Revenez à la dernière conversation que vous avez consultée sur cet appareil.",
+  "a8033fbc87736cd4": "démarrage restaurer reprendre session redémarrer rouvrir"
 }

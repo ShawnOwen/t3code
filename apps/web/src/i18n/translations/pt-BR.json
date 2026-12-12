@@ -13187,5 +13187,8 @@
   "8f83c59585aa89ba": "O destino mudou. Escolha um projeto novamente.",
   "3792540a9ba107e9": "A conversa mantém o histórico. Os arquivos ficam onde estão. A próxima mensagem inicia uma nova sessão do provedor no projeto selecionado.",
   "0f5f6453dfa0bde3": "Ler a resposta mais recente",
-  "c9bfce5d6b2b4a7f": "Pausar ou retomar"
+  "c9bfce5d6b2b4a7f": "Pausar ou retomar",
+  "336232ab88900440": "Reabrir a última thread ao iniciar",
+  "c9c45a75a5eb7696": "Volte à última conversa que você visualizou neste dispositivo.",
+  "a8033fbc87736cd4": "inicialização restaurar retomar sessão reiniciar reabrir"
 }
