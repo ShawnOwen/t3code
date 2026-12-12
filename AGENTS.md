@@ -55,6 +55,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
+- **Shortcut tooltips.** When adding, changing, remapping or removing a key binding, update the tooltip on every corresponding control in the same change. Show the action and the active shortcut in parentheses, including any required modifier side. Use the same binding source and availability rules as the handler. Omit inactive shortcuts. If the shortcut targets a different message or playback action, say so. Verify the rendered tooltip on hover and keyboard focus, and test that the advertised keys invoke the action.
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
 - **Clients.** Web, desktop (Electron shell/IPC), and mobile (React Native). Shared logic lives in `packages/client-runtime`.
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
