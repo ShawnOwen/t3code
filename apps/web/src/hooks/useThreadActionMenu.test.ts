@@ -20,6 +20,7 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  destinations: [] as string[],
   effects: [] as string[],
   moveSupported: false,
   scratchMoveSupported: false,
@@ -41,6 +42,17 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../components/MoveThreadDialog", () => ({
+  openMoveThreadDialog: (
+    _thread: unknown,
+    _projects: unknown,
+    destinations: { id: string }[],
+    move: (project: unknown) => void,
+  ) => {
+    state.destinations = destinations.map((project) => project.id);
+    move(destinations.at(-1));
+  },
+}));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
@@ -227,12 +239,12 @@ describe("thread menu project moves", () => {
     state.projectWriteGranted = true;
     state.granted.add("secondary");
     const menu = createMenu().readMenu()!;
-    expect(menu.items.find((item) => item.id === "move-to-project")?.children).toEqual([
-      { id: "move-to-project:destination", label: "Destination", detail: "/dest" },
-    ]);
-    await menu.run("move-to-project:remote");
-    expect(state.effects).toEqual([]);
-    await menu.run("move-to-project:destination");
+    expect(menu.items.find((item) => item.id === "move-to-project")).toMatchObject({
+      disabled: false,
+    });
+    expect(menu.items.find((item) => item.id === "move-to-project")?.children).toBeUndefined();
+    await menu.run("move-to-project");
+    expect(state.destinations).toEqual(["destination"]);
     expect(state.effects).toEqual(["moveThreadToProject"]);
   });
 
@@ -245,11 +257,12 @@ describe("thread menu project moves", () => {
     state.worktreePath = "/scratch/thread";
 
     const menu = createMenu().readMenu()!;
-    expect(menu.items.find((item) => item.id === "move-to-project")?.children).toEqual([
-      { id: "move-to-project:project", label: "Project", detail: "/project" },
-      { id: "move-to-project:destination", label: "Destination", detail: "/dest" },
-    ]);
-    await menu.run("move-to-project:destination");
+    expect(menu.items.find((item) => item.id === "move-to-project")).toMatchObject({
+      disabled: false,
+    });
+    expect(menu.items.find((item) => item.id === "move-to-project")?.children).toBeUndefined();
+    await menu.run("move-to-project");
+    expect(state.destinations).toEqual(["project", "destination"]);
     expect(state.effects).toEqual(["moveThreadToProject"]);
   });
 

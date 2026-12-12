@@ -13092,7 +13092,6 @@
     " 项"
   ],
   "717c1c47a852a1a5": "暂停朗读",
-  "0eceb5780908eb6c": "朗读",
   "3ee98da81538c6de": "无法播放朗读音频。",
   "95435f0b59cb2193": "音频预览",
   "4a12506938295127": "请先输入{field}。",
@@ -13188,13 +13187,19 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "工作在等待空闲的 CPU 或磁盘，因此智能体运行缓慢。",
   "f83a8e1234105a07": "Move to project",
-  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
-  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
   "0c271911b4353bd1": "Could not move thread",
   "47a1287e687fc71d": "线程视图（已启用）",
   "42b926e0785607db": "线程视图",
   "3f0d83b200c1d946": "没有未读线程",
   "862fea90963b722b": "最新优先",
-  "ee96298a2d03065d": "仅未读"
+  "ee96298a2d03065d": "仅未读",
+  "8c9cb890056dbc1b": "将对话移至项目",
+  "6837963e9a802a65": "当前文件夹",
+  "cd64c086466eff6a": "按项目名称或文件夹搜索",
+  "dbdefddd97dbdbac": "移动对话",
+  "8f83c59585aa89ba": "目标已更改。请重新选择项目。",
+  "3792540a9ba107e9": "对话将保留历史记录。文件将保留在原位置。下一轮将在所选项目中启动新的提供商会话。",
+  "0f5f6453dfa0bde3": "朗读最新回复",
+  "c9bfce5d6b2b4a7f": "暂停或继续"
 }

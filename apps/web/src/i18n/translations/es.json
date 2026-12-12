@@ -13073,7 +13073,6 @@
     " más en Elementos vinculados"
   ],
   "717c1c47a852a1a5": "Pausar narración",
-  "0eceb5780908eb6c": "Leer en voz alta",
   "3ee98da81538c6de": "No se pudo reproducir la narración.",
   "95435f0b59cb2193": "Vista previa de audio",
   "4a12506938295127": "Introduce primero {field}.",
@@ -13169,13 +13168,19 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
   "f83a8e1234105a07": "Move to project",
-  "b3a429a3f48208a6": "Move thread to \"{project}\"?",
-  "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
   "0c271911b4353bd1": "Could not move thread",
   "47a1287e687fc71d": "Vista de hilos (activa)",
   "42b926e0785607db": "Vista de hilos",
   "3f0d83b200c1d946": "No hay hilos sin leer",
   "862fea90963b722b": "Más recientes primero",
-  "ee96298a2d03065d": "Solo sin leer"
+  "ee96298a2d03065d": "Solo sin leer",
+  "8c9cb890056dbc1b": "Mover hilo a un proyecto",
+  "6837963e9a802a65": "Carpeta actual",
+  "cd64c086466eff6a": "Buscar por nombre de proyecto o carpeta",
+  "dbdefddd97dbdbac": "Mover hilo",
+  "8f83c59585aa89ba": "El destino ha cambiado. Vuelve a elegir un proyecto.",
+  "3792540a9ba107e9": "El hilo conserva su historial. Los archivos permanecen en su ubicación actual. El siguiente turno inicia una nueva sesión del proveedor en el proyecto seleccionado.",
+  "0f5f6453dfa0bde3": "Leer la última respuesta",
+  "c9bfce5d6b2b4a7f": "Pausar o reanudar"
 }
