@@ -1,8 +1,10 @@
 import { useGT } from "gt-react";
 import { SquareIcon, Volume2Icon } from "lucide-react";
+import { hasMacChatShortcuts, readAloudShortcut } from "../../chatShortcuts";
 import { use, useSyncExternalStore } from "react";
 import {
   type ReadAloudFailure,
+  hasThreadSpeech,
   isReadingMessage,
   subscribeToMessageReadAloud,
   supportsMessageReadAloud,
@@ -57,7 +59,26 @@ export function MessageReadAloudButton({ messageId, text }: { messageId: string;
       >
         {reading ? <SquareIcon className="size-3" /> : <Volume2Icon className="size-3" />}
       </TooltipTrigger>
-      <TooltipPopup>{label}</TooltipPopup>
+      <TooltipPopup>
+        {label}
+        {hasMacChatShortcuts() && <PlaybackHint threadKey={routeThreadKey} />}
+      </TooltipPopup>
     </Tooltip>
+  );
+}
+
+// Only subscribe to thread-wide playback while the tooltip is open.
+function PlaybackHint({ threadKey }: { threadKey: string }) {
+  const gt = useGT();
+  const active = useSyncExternalStore(
+    subscribeToMessageReadAloud,
+    () => hasThreadSpeech(threadKey),
+    notReading,
+  );
+  return (
+    <div className="text-xs">
+      {active ? gt("Pause or resume") : gt("Read latest reply")}
+      {` (${readAloudShortcut.label})`}
+    </div>
   );
 }
