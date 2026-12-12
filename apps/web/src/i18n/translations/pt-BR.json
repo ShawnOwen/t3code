@@ -12208,5 +12208,11 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "8c9cb890056dbc1b": "Mover conversa para um projeto",
+  "6837963e9a802a65": "Pasta atual",
+  "cd64c086466eff6a": "Pesquisar por nome do projeto ou pasta",
+  "dbdefddd97dbdbac": "Mover conversa",
+  "8f83c59585aa89ba": "O destino mudou. Escolha um projeto novamente.",
+  "3792540a9ba107e9": "A conversa mantém o histórico. Os arquivos ficam onde estão. A próxima mensagem inicia uma nova sessão do provedor no projeto selecionado."
 }

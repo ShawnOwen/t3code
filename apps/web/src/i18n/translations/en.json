@@ -12218,5 +12218,11 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "8c9cb890056dbc1b": "Move thread to project",
+  "6837963e9a802a65": "Current folder",
+  "cd64c086466eff6a": "Search by project name or folder",
+  "dbdefddd97dbdbac": "Move thread",
+  "8f83c59585aa89ba": "The destination changed. Choose a project again.",
+  "3792540a9ba107e9": "History stays with the thread. Files stay in place. The next turn starts a new provider session in the selected project."
 }

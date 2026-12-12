@@ -12208,5 +12208,11 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "8c9cb890056dbc1b": "Переместить обсуждение в проект",
+  "6837963e9a802a65": "Текущая папка",
+  "cd64c086466eff6a": "Поиск по названию проекта или папке",
+  "dbdefddd97dbdbac": "Переместить обсуждение",
+  "8f83c59585aa89ba": "Место назначения изменилось. Выберите проект заново.",
+  "3792540a9ba107e9": "История обсуждения сохранится. Файлы останутся на месте. Следующее сообщение начнёт новый сеанс провайдера в выбранном проекте."
 }

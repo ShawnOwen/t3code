@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { T, useGT } from "gt-react";
 import { CheckCircle2Icon, CircleIcon, SearchIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { create } from "zustand";
 import { Button } from "./ui/button";
 import {
@@ -47,6 +47,8 @@ function close() {
 
 export function MoveThreadDialogHost() {
   const request = useRequest((state) => state.request);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the pending move callback if the host unmounts
+  useEffect(() => close, []);
   return request ? <MoveThreadDialog {...request} /> : null;
 }
 

@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -23,12 +23,18 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import {
+  readProject,
+  useProjects,
+  useServerConfigs,
+  useQuietThreadShells,
+} from "../state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
+import { MoveThreadDialogHost } from "./MoveThreadDialog";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -266,57 +272,122 @@ describe("sidebar thread rename", () => {
 });
 
 describe("sidebar thread menu", () => {
-  it("lists existing projects for a No project thread with a scratch folder", async () => {
-    const scratch = { ...project("scratch"), isScratch: true as const };
-    const destination = project("destination");
-    const thread = makeThreadFixture({
-      environmentId: scratch.environmentId,
-      id: ThreadId.make("scratch-thread"),
-      projectId: scratch.id,
-      title: "Scratch thread",
-      worktreePath: "/scratch/scratch-thread",
-    });
-    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-    const show = vi.fn().mockResolvedValue(null);
-    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
-    vi.mocked(readEnvironmentScope).mockReturnValue(true);
-    vi.mocked(useProjects).mockReturnValue([scratch, destination]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          scratch.environmentId,
-          {
-            environment: {
-              capabilities: { threadProjectMove: true, threadProjectMoveFromScratch: true },
-            },
-          } as EnvironmentServerConfig,
-        ],
-      ]),
-    );
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: scopeProjectRef(scratch.environmentId, scratch.id),
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: threadRef,
-    });
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
+  it.each(["move", "changed", "cancel"])(
+    "searches eligible folders in the move dialog (%s)",
+    async (action) => {
+      const scratch = { ...project("scratch"), isScratch: true as const };
+      const destination = {
+        ...project("destination"),
+        title: "System Atlas",
+        workspaceRoot: "/projects/dev/system-atlas",
+      };
+      const other = {
+        ...project("other"),
+        title: "System Atlas",
+        workspaceRoot: "/projects/backup/system-atlas",
+      };
+      const move = vi.fn().mockResolvedValue({ _tag: "Success" });
+      vi.mocked(useOrchestrationCommand).mockReturnValue(move);
+      vi.mocked(readProject).mockReturnValue(
+        action === "changed" ? { ...destination, workspaceRoot: "/elsewhere" } : destination,
+      );
+      const thread = makeThreadFixture({
+        environmentId: scratch.environmentId,
+        id: ThreadId.make("scratch-thread"),
+        projectId: scratch.id,
+        title: "Scratch thread",
+        worktreePath: "/scratch/scratch-thread",
+      });
+      const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+      const show = vi.fn().mockResolvedValue("move-to-project");
+      vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+      vi.mocked(readEnvironmentScope).mockReturnValue(true);
+      vi.mocked(useProjects).mockReturnValue([
+        scratch,
+        ...Array.from({ length: 175 }, (_, i) => project("unrelated-" + i)),
+        other,
+        destination,
+      ]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            scratch.environmentId,
+            {
+              environment: {
+                capabilities: { threadProjectMove: true, threadProjectMoveFromScratch: true },
+              },
+            } as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: scopeProjectRef(scratch.environmentId, scratch.id),
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: threadRef,
+      });
+      await using screen = await render(
+        <SidebarProvider>
+          <style>{appCss}</style>
+          <MoveThreadDialogHost />
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
 
-    await userEvent.click(screen.getByText("Scratch thread").first(), { button: "right" });
-    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
-    const items = show.mock.lastCall?.[0] as ReadonlyArray<{ id: string; children?: unknown }>;
-    expect(items.find((item) => item.id === "move-to-project")?.children).toEqual([
-      { id: "move-to-project:destination", label: "destination", detail: "/projects/destination" },
-    ]);
-  });
+      await userEvent.click(screen.getByText("Scratch thread").first(), { button: "right" });
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+      const items = show.mock.lastCall?.[0] as ReadonlyArray<{ id: string; children?: unknown }>;
+      expect(items.find((item) => item.id === "move-to-project")?.children).toBeUndefined();
+      const dialog = page.getByRole("dialog", { name: "Move thread to project" });
+      const input = dialog.getByRole("combobox", { name: "Search projects" });
+      const confirm = dialog.getByRole("button", { name: "Move thread" });
+      await expect.element(input).toHaveFocus();
+      await expect.element(dialog.getByText("/scratch/scratch-thread")).toBeVisible();
+      await expect.element(confirm).toBeDisabled();
+      await input.fill("unmatched query");
+      await expect.element(dialog.getByText("No matching projects.")).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(confirm).toBeDisabled();
+      await input.fill("ATLAS system");
+      await expect
+        .element(dialog.getByRole("option").first())
+        .toHaveTextContent(other.title + other.workspaceRoot);
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      await expect
+        .element(dialog.getByRole("option").last())
+        .toHaveAttribute("aria-selected", "true");
+      if (action === "cancel") {
+        await userEvent.keyboard("{Escape}");
+      } else if (action === "changed") {
+        await dialog.getByRole("option").last().click();
+        await confirm.click();
+      } else {
+        await input.fill("atlas dev/system");
+        await expect
+          .element(dialog.getByRole("option"))
+          .toHaveTextContent(destination.title + destination.workspaceRoot);
+        await userEvent.keyboard("{Enter}");
+      }
+      await expect.element(dialog).not.toBeInTheDocument();
+      if (action === "move") {
+        expect(move).toHaveBeenCalledExactlyOnceWith({
+          environmentId: scratch.environmentId,
+          input: {
+            threadId: thread.id,
+            expectedProjectId: scratch.id,
+            targetProjectId: destination.id,
+          },
+        });
+      } else {
+        expect(move).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("tells the menu whether the keyboard opened it", async () => {
     const activeProject = project("active");

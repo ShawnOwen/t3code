@@ -12153,5 +12153,11 @@
   "b3a429a3f48208a6": "Move thread to \"{project}\"?",
   "1d4b67b8ab8e0422": "The thread keeps its history. Its next turn starts a new provider session in this workspace.",
   "c02df7d9079e09c0": "Thread moved to \"{project}\"",
-  "0c271911b4353bd1": "Could not move thread"
+  "0c271911b4353bd1": "Could not move thread",
+  "8c9cb890056dbc1b": "스레드를 프로젝트로 이동",
+  "6837963e9a802a65": "현재 폴더",
+  "cd64c086466eff6a": "프로젝트 이름 또는 폴더로 검색",
+  "dbdefddd97dbdbac": "스레드 이동",
+  "8f83c59585aa89ba": "대상이 변경되었습니다. 프로젝트를 다시 선택하세요.",
+  "3792540a9ba107e9": "스레드의 기록이 유지되고 파일은 원래 위치에 남습니다. 다음 턴에 선택한 프로젝트에서 새 공급자 세션이 시작됩니다."
 }
