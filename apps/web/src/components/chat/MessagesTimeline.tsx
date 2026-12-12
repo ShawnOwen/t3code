@@ -5,7 +5,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
-import { isElectron } from "../../env";
+import { hasMacChatShortcuts } from "../../chatShortcuts";
 import { installReadAloudShortcut } from "../../speech/readAloudShortcut";
 import { useReadAloudFailure } from "./MessageReadAloudButton";
 import { stopMessageReadAloud, toggleLatestReadAloud } from "../../speech/messageReadAloud";
@@ -102,7 +102,7 @@ import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -436,10 +436,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the desktop keyboard listener and speech queue to this thread.
   useEffect(() => {
-    const dispose =
-      isElectron && isMacPlatform(navigator.platform)
-        ? installReadAloudShortcut(window, toggleLatest)
-        : undefined;
+    const dispose = hasMacChatShortcuts()
+      ? installReadAloudShortcut(window, toggleLatest)
+      : undefined;
     return () => {
       dispose?.();
       stopMessageReadAloud(routeThreadKey);

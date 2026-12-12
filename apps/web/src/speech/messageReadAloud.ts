@@ -24,6 +24,10 @@ export function subscribeToMessageReadAloud(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+export function hasThreadSpeech(threadKey: string) {
+  return activeSpeech?.threadKey === threadKey;
+}
+
 export function isReadingMessage(threadKey: string, messageId: string) {
   return activeSpeech?.threadKey === threadKey && activeSpeech.messageId === messageId;
 }

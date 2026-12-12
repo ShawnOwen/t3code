@@ -2,9 +2,9 @@ import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
 
 import { useLayoutEffect } from "react";
-import { isElectron } from "../../env";
+import { hasMacChatShortcuts, scrollToEndShortcut } from "../../chatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { isMacPlatform } from "../../lib/utils";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { installScrollToEndShortcut } from "./scrollToEndShortcut";
 import { Button } from "../ui/button";
 
@@ -37,7 +37,7 @@ export function ScrollToEndButton(props: {
   const scroll = useStableCallback(props.onScrollToEnd);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for the desktop shortcut only while this button is mounted.
   useLayoutEffect(() => {
-    if (isElectron && isMacPlatform(navigator.platform)) {
+    if (hasMacChatShortcuts()) {
       return installScrollToEndShortcut(window, scroll);
     }
   }, [scroll]);
@@ -47,23 +47,33 @@ export function ScrollToEndButton(props: {
       className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
       style={{ bottom: props.bottom }}
     >
-      <Button
-        data-scroll-to-end="true"
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
-        size="xs"
-        variant="glass"
-      >
-        <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
-        {props.summary === null ? null : (
-          <span className="text-muted-foreground">
-            <span aria-hidden>· </span>
-            {props.summary}
-          </span>
-        )}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              data-scroll-to-end="true"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={props.onScrollToEnd}
+              className="pointer-events-auto"
+              size="xs"
+              variant="glass"
+            />
+          }
+        >
+          <ChevronDownIcon className="size-3.5" />
+          <T>Scroll to end</T>
+          {props.summary === null ? null : (
+            <span className="text-muted-foreground">
+              <span aria-hidden>· </span>
+              {props.summary}
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipPopup>
+          <T>Scroll to end</T>
+          {hasMacChatShortcuts() ? ` (${scrollToEndShortcut.label})` : ""}
+        </TooltipPopup>
+      </Tooltip>
     </div>
   );
 }

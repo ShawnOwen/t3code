@@ -1,3 +1,5 @@
+import { readAloudShortcut as shortcut } from "../chatShortcuts";
+
 // ArrowDown exposes only altKey. Track the physical modifier from its own event.
 export function installReadAloudShortcut(target: Window, toggle: () => void) {
   let right = false;
@@ -6,11 +8,11 @@ export function installReadAloudShortcut(target: Window, toggle: () => void) {
     right = left = false;
   };
   function keyDown(event: KeyboardEvent) {
-    if (event.code === "AltRight") right = true;
+    if (event.code === shortcut.modifier) right = true;
     if (event.code === "AltLeft") left = true;
     if (!event.altKey) clear();
     if (
-      event.code !== "ArrowDown" ||
+      event.code !== shortcut.code ||
       !right ||
       left ||
       event.metaKey ||
@@ -25,7 +27,7 @@ export function installReadAloudShortcut(target: Window, toggle: () => void) {
     if (!event.repeat) toggle();
   }
   function keyUp(event: KeyboardEvent) {
-    if (event.code === "AltRight") right = false;
+    if (event.code === shortcut.modifier) right = false;
     if (event.code === "AltLeft") left = false;
     if (!event.altKey) clear();
   }
