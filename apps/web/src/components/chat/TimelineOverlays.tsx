@@ -1,6 +1,11 @@
 import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
 
+import { useLayoutEffect } from "react";
+import { isElectron } from "../../env";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { isMacPlatform } from "../../lib/utils";
+import { installScrollToEndShortcut } from "./scrollToEndShortcut";
 import { Button } from "../ui/button";
 
 export function WorkspaceFileDropOverlay() {
@@ -29,6 +34,14 @@ export function ScrollToEndButton(props: {
   readonly summary: string | null;
   readonly onScrollToEnd: () => void;
 }) {
+  const scroll = useStableCallback(props.onScrollToEnd);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for the desktop shortcut only while this button is mounted.
+  useLayoutEffect(() => {
+    if (isElectron && isMacPlatform(navigator.platform)) {
+      return installScrollToEndShortcut(window, scroll);
+    }
+  }, [scroll]);
+
   return (
     <div
       className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
