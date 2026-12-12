@@ -794,42 +794,58 @@ it("opening a thread or returning to the window on a touch tablet does not focus
   expect(document.activeElement).not.toBe(composer.element());
 });
 
-it("reopens the viewed conversation on a fresh desktop launch and respects the off switch", async () => {
-  const first = threadWithHistory("restore-first", 1);
-  const last = threadWithHistory("restore-last", 1);
-  using _environment = installFakeEnvironment([first, last]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const launch = (path: string) => {
-    const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
-    trackDesktopStartup(router);
-    return router;
-  };
-  {
-    const router = launch(`/${ENVIRONMENT_ID}/${first.id}`);
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText("Answer 0 for restore-first.")).toBeVisible();
-    await act(() =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: ENVIRONMENT_ID, threadId: last.id },
-      }),
-    );
-    await expect.element(page.getByText("Answer 0 for restore-last.")).toBeVisible();
-    expect(startupSelection(router)).toBeNull();
-  }
-  {
-    const router = launch("/");
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText("Answer 0 for restore-last.")).toBeVisible();
-  }
-  localStorage.setItem(REOPEN_LAST_THREAD, "false");
-  expect(startupSelection(launch("/"))).toBeNull();
-});
+it.each([false, true])(
+  "reopens the viewed conversation on a fresh desktop launch (older settled: %s)",
+  async (olderSettled) => {
+    // Each launch needs a fresh shell for these fixtures, even when earlier tests used this environment ID.
+    appAtomRegistry.reset();
+    const first = threadWithHistory("restore-first", 1);
+    const last = {
+      ...threadWithHistory("restore-last", 1),
+      ...(olderSettled ? { olderSettled: true as const } : {}),
+    };
+    using _environment = installFakeEnvironment([first, last]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const launch = (path: string) => {
+      const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+      trackDesktopStartup(router);
+      return router;
+    };
+    {
+      const router = launch(`/${ENVIRONMENT_ID}/${first.id}`);
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByText("Answer 0 for restore-first.")).toBeVisible();
+      await act(() =>
+        router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: ENVIRONMENT_ID, threadId: last.id },
+        }),
+      );
+      await expect.element(page.getByText("Answer 0 for restore-last.")).toBeVisible();
+      expect(startupSelection(router)).toBeNull();
+    }
+    {
+      appAtomRegistry.reset();
+      const router = launch("/");
+      expect(startupSelection(router)).toBe(`${ENVIRONMENT_ID}:${last.id}`);
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${last.id}`);
+      await expect.element(page.getByText("Answer 0 for restore-last.")).toBeVisible();
+    }
+    try {
+      localStorage.setItem(REOPEN_LAST_THREAD, "false");
+      expect(startupSelection(launch("/"))).toBeNull();
+    } finally {
+      localStorage.removeItem(REOPEN_LAST_THREAD);
+      localStorage.removeItem("desktop-last-viewed-thread");
+    }
+  },
+);
 
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.

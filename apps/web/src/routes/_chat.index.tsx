@@ -1,6 +1,10 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -17,11 +21,12 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
+  readThreadShell,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -41,6 +46,7 @@ function IndexDraftLanding() {
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
+  const connected = useConnectedEnvironmentIds();
   const [saved] = useState(() => startupSelection(router));
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
@@ -63,12 +69,20 @@ function IndexDraftLanding() {
     }
     if (saved !== null && attempt === 0) {
       const target = selectStartupThread(threads, saved);
-      if (target && (saved || bootstrapped)) {
+      // Older settled conversations may only be available via the thread route's detail fetch.
+      // Do not use that path for a known but filtered thread or a disconnected environment.
+      const ref = saved && !target && bootstrapped ? parseScopedThreadKey(saved) : null;
+      const destination = target
+        ? scopeThreadRef(target.environmentId, target.id)
+        : ref && connected.includes(ref.environmentId) && readThreadShell(ref) === null
+          ? ref
+          : null;
+      if (destination && (saved || bootstrapped)) {
         startedAttemptRef.current = attempt;
         void router
           .navigate({
             to: "/$environmentId/$threadId",
-            params: { environmentId: target.environmentId, threadId: target.id },
+            params: destination,
             replace: true,
           })
           .catch(() => setStartState({ failed: false, retryRequest: 1 }));
@@ -90,7 +104,16 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject, bootstrapped, router, saved, threads]);
+  }, [
+    attempt,
+    handleNewThread,
+    mostRecentProject,
+    bootstrapped,
+    router,
+    saved,
+    threads,
+    connected,
+  ]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (
