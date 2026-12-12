@@ -6125,7 +6125,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  const isScratchNativeChild = (
+  const isMoveNativeChild = (
     root: OrchestrationV2AppThread,
     child: Pick<
       OrchestrationV2AppThread,
@@ -6137,6 +6137,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     isProviderNativeSubagentThread(child) &&
     child.projectId === root.projectId &&
     child.worktreePath === root.worktreePath;
+
+  const nativeMoveChildIds = (tasks: ReadonlyArray<OrchestrationV2Subagent>) =>
+    new Set(
+      tasks.flatMap((task) =>
+        task.origin === "provider_native" && task.childThreadId !== null
+          ? [task.childThreadId]
+          : [],
+      ),
+    );
 
   const scratchMoveChildIds = Effect.fn("orchestrationV2.scratchMoveChildIds")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.project.move" }>,
@@ -6180,8 +6189,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!threads.some((candidate) => candidate.id === thread.id)) return null;
     const children = threads.filter((candidate) => candidate.id !== thread.id);
     // Only the root and its direct native children may share this scratch folder.
-    if (!children.every((child) => isScratchNativeChild(thread, child))) return null;
+    if (!children.every((child) => isMoveNativeChild(thread, child))) return null;
     return children.map((child) => child.id).sort();
+  });
+
+  const moveChildIdsToLock = Effect.fn("orchestrationV2.moveChildIdsToLock")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.project.move" }>,
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (thread.worktreePath !== null) return (yield* scratchMoveChildIds(command, thread)) ?? [];
+    if (thread.lineage.parentThreadId !== null || thread.lineage.rootThreadId !== thread.id)
+      return [];
+    // Project folders are shared. Lock only this parent's native children, never unrelated threads.
+    const { subagents } = yield* loadProjectionForCommand(command, ["subagents"], {
+      turnItemTypes: [],
+    });
+    const ids = [...nativeMoveChildIds(subagents)].sort();
+    for (const id of ids) {
+      const child = yield* findThread(id);
+      if (child === null || !isMoveNativeChild(thread, child)) return [];
+    }
+    return ids;
   });
 
   const dispatchThreadProjectMove = Effect.fn("orchestrationV2.dispatch.threadProjectMove")(
@@ -6217,31 +6245,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.deletedAt !== null || thread.archivedAt !== null) {
         return yield* reject("Only an unarchived thread can move to another project.");
       }
-      const childIds = yield* scratchMoveChildIds(command, thread);
-      const scratchChildren = new Set(childIds ?? []);
-      const taskChildren = new Set(
-        projection.subagents
-          .filter((task) => task.origin === "provider_native" && task.childThreadId !== null)
-          .map((task) => task.childThreadId),
-      );
+      const taskChildren = nativeMoveChildIds(projection.subagents);
+      const childIds =
+        thread.worktreePath === null
+          ? [...taskChildren].sort()
+          : yield* scratchMoveChildIds(command, thread);
+      const movingChildren = new Set(childIds ?? []);
       if (
-        (thread.worktreePath !== null && childIds === null) ||
-        (childIds !== null &&
-          (childIds.length !== lockedChildIds.length ||
-            childIds.some((id, index) => id !== lockedChildIds[index] || !taskChildren.has(id)))) ||
+        childIds === null ||
+        childIds.length !== lockedChildIds.length ||
+        childIds.some((id, index) => id !== lockedChildIds[index] || !taskChildren.has(id)) ||
         thread.lineage.parentThreadId !== null ||
         thread.delegatedFrom !== undefined ||
         thread.workflowRun !== undefined ||
         thread.guestShare != null ||
         thread.linkedPullRequest != null ||
         thread.branchPullRequest != null ||
-        // A managed scratch thread's explicit PR links and watch state follow its stable ID.
-        (childIds === null && (thread.pullRequests?.length ?? 0) > 0) ||
+        // Explicit PR links and watches follow stable thread IDs. Branch-specific links stay put.
         projection.subagents.some(
           (task) =>
             isOrchestrationV2WorkActive(task.status) ||
             (task.childThreadId !== null &&
-              (task.origin !== "provider_native" || !scratchChildren.has(task.childThreadId))),
+              (task.origin !== "provider_native" || !movingChildren.has(task.childThreadId))),
         ) ||
         projection.contextTransfers.some((transfer) => transfer.status === "pending")
       ) {
@@ -6274,7 +6299,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* reject("The destination workspace directory is unavailable.");
       }
       const children = [];
-      for (const childId of scratchChildren) {
+      for (const childId of movingChildren) {
         const child = yield* projectionStore
           .getThreadRecords(
             childId,
@@ -6290,9 +6315,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
           .pipe(mapDispatchError(command));
         if (
-          !isScratchNativeChild(thread, child.thread) ||
+          !isMoveNativeChild(thread, child.thread) ||
           child.thread.deletedAt !== null ||
-          child.thread.branch !== null ||
+          (thread.worktreePath !== null && child.thread.branch !== null) ||
           child.thread.delegatedFrom !== undefined ||
           child.thread.workflowRun !== undefined ||
           child.thread.guestShare != null ||
@@ -6310,7 +6335,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (yield* projectionStore.hasBoundSchedule(childId).pipe(mapDispatchError(command)))
         ) {
           return yield* reject(
-            "A scratch child still has work or a relationship that prevents moving it.",
+            "A child thread still has work or a relationship that prevents moving it.",
           );
         }
         children.push(child);
@@ -17330,8 +17355,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.threadId,
         Effect.gen(function* () {
           const thread = yield* findThread(command.threadId);
-          const childIds =
-            thread === null ? [] : ((yield* scratchMoveChildIds(command, thread)) ?? []);
+          const childIds = thread === null ? [] : yield* moveChildIdsToLock(command, thread);
           return yield* childIds.reduce(
             (locked, childId) => threadDispatch.withLock(childId, locked),
             dispatchWithReceiptEffect(command, childIds),
