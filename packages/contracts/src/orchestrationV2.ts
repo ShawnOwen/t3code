@@ -3326,6 +3326,24 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+export const OrchestrationV2SubmissionAdmission = Schema.Struct({
+  expectedEnvironmentId: Schema.optional(EnvironmentId),
+  expectedProjectId: ProjectId,
+  expectedProviderInstanceId: ProviderInstanceId,
+  expectedModel: TrimmedNonEmptyString,
+  maxOutstanding: PositiveInt,
+});
+export type OrchestrationV2SubmissionAdmission = typeof OrchestrationV2SubmissionAdmission.Type;
+
+export const OrchestrationV2SubmissionAdmissionRejectionReason = Schema.Literals([
+  "unsupported_delivery",
+  "project_changed",
+  "destination_busy",
+  "model_changed",
+]);
+export type OrchestrationV2SubmissionAdmissionRejectionReason =
+  typeof OrchestrationV2SubmissionAdmissionRejectionReason.Type;
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.project.move"),
@@ -3649,6 +3667,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
+    admission: Schema.optional(OrchestrationV2SubmissionAdmission),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),

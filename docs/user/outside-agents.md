@@ -53,3 +53,17 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+
+### Send only when a thread has room
+
+Use `send-if-admitted` when a script must check the destination and start a new turn in one operation. With a limit of one, a running or queued turn keeps the new message out.
+
+```sh
+t3 thread send-if-admitted --expected-environment "$environment" \
+  --expected-project "$project" --expected-provider "$provider" --expected-model "$model" \
+  --max-outstanding 1 --client-request-id "$attempt" "$id" - --json < request.txt
+```
+
+`--expected-environment` checks the local server. To target a linked server explicitly, use `--environment-id` instead. The link must have write access to that thread.
+
+Save a unique request ID before submitting. A refusal returns `admitted: false` and a reason. An acceptance returns the message and run IDs. If the response is lost, check the original destination before sending more work. Keep the same request ID, content, destination and link for the same attempt. A new ID starts a separate attempt.

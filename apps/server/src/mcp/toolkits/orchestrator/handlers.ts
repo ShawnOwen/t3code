@@ -1,5 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
-import { OrchestratorToolkit } from "./tools.ts";
+import { AdmissionToolkit, OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -11,6 +11,31 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+
+const admissionHandlers = {
+  t3_thread_send_if_admitted: McpToolAccess.afterForwarding(
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.sendToThreadIfAdmitted(scope, input);
+        }),
+    ),
+    (input, environmentId, sent) =>
+      sent.environmentId === environmentId && sent.threadId === input.threadId
+        ? Effect.succeed(sent)
+        : Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "The linked environment did not confirm the selected destination.",
+            }),
+          ),
+  ),
+} satisfies McpToolAccess.Handlers<typeof AdmissionToolkit.tools>;
+
+export const admissionLayer = McpToolAccess.toLayer(AdmissionToolkit, admissionHandlers);
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>

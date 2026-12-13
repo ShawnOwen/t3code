@@ -10378,6 +10378,107 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("serializes guarded submissions and replays their acceptance or refusal", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("guarded-thread-submit");
+      const projectId = ProjectId.make("guarded-submit-project");
+      const submit = (suffix: string) => ({
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`${threadId}:${suffix}`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:${suffix}`),
+        text: suffix,
+        attachments: [],
+        admission: {
+          expectedProjectId: projectId,
+          expectedProviderInstanceId: modelSelection.instanceId,
+          expectedModel: modelSelection.model,
+          maxOutstanding: 1,
+        },
+        dispatchMode: { type: "queue_after_active" as const },
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        createdBy: "user",
+        creationSource: "web",
+        title: "Guarded submissions",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      for (const [suffix, mismatch, reason] of [
+        ["project", { expectedProjectId: ProjectId.make("moved") }, "project_changed"],
+        ["provider", { expectedProviderInstanceId: alternateInstanceId }, "model_changed"],
+        ["model", { expectedModel: "stale" }, "model_changed"],
+      ] as const) {
+        const command = submit(suffix);
+        const result = yield* orchestrator
+          .dispatch({ ...command, admission: { ...command.admission, ...mismatch } })
+          .pipe(Effect.result);
+        assert.strictEqual(
+          result._tag === "Failure"
+            ? Orchestrator.submissionAdmissionRejectionReason(result.failure)
+            : undefined,
+          reason,
+        );
+      }
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+      const candidates = [submit("first"), submit("second")] as const;
+      const results = yield* Effect.all(
+        [orchestrator.dispatch(candidates[0]), orchestrator.dispatch(candidates[1])],
+        { concurrency: "unbounded", mode: "result" },
+      );
+      const acceptedIndex = results[0]._tag === "Success" ? 0 : 1;
+      const otherIndex = acceptedIndex === 0 ? 1 : 0;
+      assert.strictEqual(results[acceptedIndex]._tag, "Success");
+      const refused = results[otherIndex];
+      assert.strictEqual(
+        refused._tag === "Failure"
+          ? Orchestrator.submissionAdmissionRejectionReason(refused.failure)
+          : undefined,
+        "destination_busy",
+      );
+      const duplicate = yield* orchestrator.dispatch(candidates[acceptedIndex]);
+      assert.isTrue(duplicate.replayed);
+      // A refusal must still replay once the winner has freed the slot.
+      const [winner] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.isDefined(winner);
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${winner.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: winner.id,
+            occurredAt: now,
+            payload: { ...winner, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const replay = yield* orchestrator.dispatch(candidates[otherIndex]).pipe(Effect.result);
+      assert.strictEqual(
+        replay._tag === "Failure"
+          ? Orchestrator.submissionAdmissionRejectionReason(replay.failure)
+          : undefined,
+        "destination_busy",
+      );
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(projection.runs, 1);
+      assert.lengthOf(projection.messages, 1);
+      assert.strictEqual(projection.runs[0]?.userMessageId, candidates[acceptedIndex].messageId);
+    }),
+  );
+
   it.effect("keeps a model picked ahead of a queued agent message that names none", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -10460,85 +10561,100 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect(
-    "starts a queued agent message that names no model on a pick made while it waited",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make("runtime-layer-queued-agent-message-later-pick");
-        const pickedSelection = { ...modelSelection, model: "gpt-5.5" };
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`${threadId}:create`),
-          threadId,
-          projectId: ProjectId.make(`${threadId}:project`),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Pick while an agent message waits",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`${threadId}:active`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:active`),
-          text: "active",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`${threadId}:agent`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:agent`),
-          text: "Message from another thread",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.model-selection.set",
-          commandId: CommandId.make(`${threadId}:pick`),
-          threadId,
-          modelSelection: pickedSelection,
-        });
-        const [active, agent] = (yield* orchestrator.getThreadProjection(threadId)).runs;
-        assert.isDefined(active);
-        assert.isDefined(agent);
-        const now = yield* DateTime.now;
-        const current = yield* orchestrator.getThreadProjection(threadId);
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${active.id}:completed`),
-              type: "run.updated",
-              threadId,
-              runId: active.id,
-              occurredAt: now,
-              payload: {
-                ...current.runs.find((run) => run.id === active.id)!,
-                status: "completed",
-                completedAt: now,
+  it.effect.each([
+    {
+      name: "starts a queued agent message that names no model on a pick made while it waited",
+      guarded: false,
+    },
+    { name: "pins the guarded queued agent message model after a later pick", guarded: true },
+  ])("$name", ({ guarded }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`runtime-layer-queued-agent-message-later-pick-${guarded}`);
+      const projectId = ProjectId.make(`${threadId}:project`);
+      const pickedSelection = { ...modelSelection, model: "gpt-5.5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        createdBy: "user",
+        creationSource: "web",
+        title: "Pick while an agent message waits",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:active`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:active`),
+        text: "active",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:agent`),
+        text: "Message from another thread",
+        attachments: [],
+        ...(guarded
+          ? {
+              admission: {
+                expectedProjectId: projectId,
+                expectedProviderInstanceId: modelSelection.instanceId,
+                expectedModel: modelSelection.model,
+                maxOutstanding: 2,
               },
+            }
+          : {}),
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:pick`),
+        threadId,
+        modelSelection: pickedSelection,
+      });
+      const [active, agent] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.isDefined(active);
+      assert.isDefined(agent);
+      const now = yield* DateTime.now;
+      assert.equal(agent.status, "queued");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${active.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: {
+              ...active,
+              status: "completed",
+              completedAt: now,
             },
-          ],
-        });
-        yield* orchestrator.resumeQueuedRuns;
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        const delivered = after.runs.find((run) => run.id === agent.id)!;
-        assert.equal(delivered.status, "starting");
-        assert.deepEqual(after.thread.modelSelection, pickedSelection);
-        assert.deepEqual(delivered.modelSelection, pickedSelection);
-      }),
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const delivered = after.runs.find((run) => run.id === agent.id)!;
+      assert.equal(delivered.status, "starting");
+      assert.deepEqual(delivered.modelSelection, guarded ? modelSelection : pickedSelection);
+      if (!guarded) assert.deepEqual(after.thread.modelSelection, pickedSelection);
+    }),
   );
 
   it.effect("keeps a buffered provider wake on its own provider behind a queued pick", () =>

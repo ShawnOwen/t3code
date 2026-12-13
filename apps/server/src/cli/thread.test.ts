@@ -16,6 +16,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { CliError, Command } from "effect/cli";
@@ -38,18 +40,25 @@ import {
   waitForRun,
 } from "./thread.ts";
 
+const clientSessions = vi.hoisted(() => ({ issue: vi.fn(), revoke: vi.fn() }));
+
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
+      issueMcpClientSession: (input) => {
+        clientSessions.issue(input);
+        return Effect.map(DateTime.now, (expiresAt) => ({
           sessionId: AuthSessionId.make("test-session"),
           token: "synthetic-token",
           expiresAt,
-        })),
-      revokeSession: () => Effect.succeed(true),
+        }));
+      },
+      revokeSession: (sessionId) => {
+        clientSessions.revoke(sessionId);
+        return Effect.succeed(true);
+      },
     }),
   };
 });
@@ -57,18 +66,32 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
+const threadCliLayer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+);
+
+const threadCliBaseDir = Effect.gen(function* () {
+  clientSessions.issue.mockClear();
+  clientSessions.revoke.mockClear();
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-cli-" });
+  yield* persistServerRuntimeState({
+    path: path.join(baseDir, "userdata", "server-runtime.json"),
+    state: yield* makePersistedServerRuntimeState({
+      config: { host: "127.0.0.1", devUrl: undefined },
+      port: 3_773,
+    }),
+  });
+  return baseDir;
+});
+
 it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      state: yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
-      }),
-    });
+    const baseDir = yield* threadCliBaseDir;
     const projectId = ProjectId.make("project-1");
     const item = (id: string) => ({
       threadId: id,
@@ -141,17 +164,234 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
     );
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
+    assert.deepStrictEqual(clientSessions.issue.mock.lastCall, [
+      {
+        label: "t3 thread cli",
+        access: "full-access",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      },
+    ]);
+    assert.deepStrictEqual(clientSessions.revoke.mock.calls, [["test-session"]]);
+  }).pipe(Effect.scoped, Effect.provide(threadCliLayer)),
+);
+
+const admissionFlags = [
+  "--expected-project",
+  "project-1",
+  "--expected-provider",
+  "codex",
+  "--expected-model",
+  "test-model",
+  "--max-outstanding",
+  "1",
+  "--client-request-id",
+  "attempt-1",
+];
+const probe = "Read-only probe\nPreserve this line.\n";
+const runAdmission = (baseDir: string, flags: ReadonlyArray<string>) =>
+  Command.runWith(threadCommand, { version: "0.0.0" })([
+    "send-if-admitted",
+    "--json",
+    "--base-dir",
+    baseDir,
+    ...flags,
+    threadId,
+    "-",
+  ]).pipe(Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(probe)) })));
+const admitted = {
+  threadId,
+  messageId: "message-1",
+  runId,
+  status: "running",
+  delivery: "started",
+};
+const refused = { admitted: false, threadId, reason: "destination_busy" };
+
+it.effect("send-if-admitted binds linked requests to the peer and prints the exact decision", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* threadCliBaseDir;
+    const calls: Array<readonly [string, Readonly<Record<string, unknown>>]> = [];
+    const environmentId = "env-1";
+    const decisions = [
+      { result: admitted, flags: [] },
+      { result: refused, flags: [] },
+      { result: { ...admitted, environmentId }, flags: ["--expected-environment", environmentId] },
+      { result: { ...refused, environmentId }, flags: ["--expected-environment", environmentId] },
+      {
+        result: { ...admitted, environmentId, status: "queued", delivery: "queued" },
+        flags: ["--environment-id", environmentId],
+      },
+      { result: { ...refused, environmentId }, flags: ["--environment-id", environmentId] },
+      {
+        result: { ...admitted, environmentId, status: "completed" },
+        flags: ["--environment-id", environmentId, "--expected-environment", environmentId],
+      },
+    ];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push([tool, args]);
+          return Effect.succeed({ structuredContent: decisions[calls.length - 1]?.result });
+        },
+      }),
+    );
+    for (const { result, flags } of decisions) {
+      const linked = flags.some((flag) => flag === "--environment-id");
+      const pinned = "environmentId" in result;
+      yield* runAdmission(baseDir, [...admissionFlags, ...flags]);
+      assert.deepStrictEqual(clientSessions.issue.mock.lastCall, [
+        {
+          label: "t3 thread cli",
+          access: "full-access",
+          peerLink: false,
+          admissionCli: true,
+          client: { deviceType: "bot" },
+        },
+      ]);
+      assert.deepStrictEqual(JSON.parse(String((yield* TestConsole.logLines).at(-1))), result);
+      assert.deepStrictEqual(calls.at(-1), [
+        "t3_thread_send_if_admitted",
+        {
+          ...(linked ? { environmentId } : {}),
+          threadId,
+          message: probe,
+          clientRequestId: "attempt-1",
+          admission: {
+            ...(pinned ? { expectedEnvironmentId: environmentId } : {}),
+            expectedProjectId: "project-1",
+            expectedProviderInstanceId: "codex",
+            expectedModel: "test-model",
+            maxOutstanding: 1,
+          },
+        },
+      ]);
+    }
+    assert.strictEqual(calls.length, decisions.length);
+    assert.strictEqual(clientSessions.issue.mock.calls.length, decisions.length);
+    assert.strictEqual(clientSessions.revoke.mock.calls.length, decisions.length);
+  }).pipe(Effect.scoped, Effect.provide(threadCliLayer)),
+);
+
+it.effect("send-if-admitted reports an existing run without claiming a new send", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* threadCliBaseDir;
+    const calls: string[] = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push(tool);
+          assert.strictEqual(args.environmentId, "env-1");
+          assert.strictEqual(args.clientRequestId, "attempt-1");
+          assert.strictEqual(args.message, "Read-only probe");
+          return Effect.succeed({
+            structuredContent: { ...admitted, environmentId: "env-1", status: "completed" },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send-if-admitted",
+      threadId,
+      "Read-only probe",
+      "--environment-id",
+      "env-1",
+      ...admissionFlags,
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.deepStrictEqual(yield* TestConsole.logLines, ["Run run-1 (completed)."]);
+    assert.deepStrictEqual(calls, ["t3_thread_send_if_admitted"]);
+  }).pipe(Effect.scoped, Effect.provide(threadCliLayer)),
+);
+
+it.effect("send-if-admitted never falls back when the tool or destination is unverified", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* threadCliBaseDir;
+    const calls: string[] = [];
+    const linkedFlags = [...admissionFlags, "--environment-id", "env-1"];
+    const pinnedFlags = [...admissionFlags, "--expected-environment", "env-1"];
+    const invalidLinked = [
+      admitted,
+      refused,
+      { ...admitted, environmentId: "another" },
+      { ...refused, environmentId: "another" },
+      { ...admitted, environmentId: "env-1", threadId: "other" },
+      { ...refused, environmentId: "env-1", threadId: "other" },
+      { ...admitted, environmentId: "env-1", status: "idle" },
+      { ...admitted, ...refused, environmentId: "env-1" },
+      { ...refused, environmentId: "env-1", runId },
+      { ...admitted, environmentId: "env-1", delivery: "steered" },
+      { ...admitted, environmentId: "env-1", delivery: "restarted" },
+    ];
+    const invalid = [
+      ...invalidLinked.map((receipt) => ({ flags: linkedFlags, receipt })),
+      { flags: pinnedFlags, receipt: admitted },
+      { flags: pinnedFlags, receipt: refused },
+      { flags: pinnedFlags, receipt: { ...admitted, environmentId: "another" } },
+      { flags: pinnedFlags, receipt: { ...refused, environmentId: "another" } },
+      { flags: admissionFlags, receipt: { ...admitted, environmentId: "unexpected" } },
+      { flags: admissionFlags, receipt: { ...refused, environmentId: "unexpected" } },
+    ];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          calls.push(tool);
+          const result = invalid[calls.length - 1];
+          if (result) return Effect.succeed({ structuredContent: result.receipt });
+          const message = "Tool 't3_thread_send_if_admitted' not found";
+          return Effect.fail(
+            new McpBridge.AcpMcpBridgeError({ message, rpcError: { code: -32602, message } }),
+          );
+        },
+      }),
+    );
+    for (const { flags, receipt } of invalid) {
+      const outcome = yield* runAdmission(baseDir, flags).pipe(
+        Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "unexpected success" }),
+      );
+      assert.strictEqual(outcome, "ThreadToolFailedError", JSON.stringify(receipt));
+    }
+    const missing = yield* runAdmission(baseDir, linkedFlags).pipe(Effect.flip);
+    assert.strictEqual(missing._tag, "ThreadToolMissingError");
+    assert.strictEqual(calls.length, invalid.length + 1);
+    assert.strictEqual(clientSessions.revoke.mock.calls.length, calls.length);
+    assert.isTrue(calls.every((tool) => tool === "t3_thread_send_if_admitted"));
+    assert.deepStrictEqual(yield* TestConsole.logLines, []);
+  }).pipe(Effect.scoped, Effect.provide(threadCliLayer)),
+);
+
+it.effect("send-if-admitted validates the required flags and capacity before connecting", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* threadCliBaseDir;
+    using session = vi
+      .spyOn(McpBridge, "mcpToolSession")
+      .mockReturnValue(Effect.die("no session should open"));
+    for (const flags of [
+      admissionFlags.slice(0, -2),
+      admissionFlags.slice(2),
+      admissionFlags.map((flag) => (flag === "1" ? "0" : flag)),
+      [...admissionFlags, "--environment-id", " "],
+      [...admissionFlags, "--expected-environment", " "],
+      [...admissionFlags, "--expected-environment", "env-1", "--expected-environment", "env-2"],
+      [...admissionFlags, "--environment-id", "env-1", "--environment-id", "env-2"],
+      [...admissionFlags, "--expected-model", "override"],
+      [...admissionFlags, "--max-outstanding", "2"],
+    ]) {
+      const error = yield* runAdmission(baseDir, flags).pipe(Effect.flip);
+      assert.isTrue(CliError.isCliError(error));
+    }
+    const conflict = yield* runAdmission(baseDir, [
+      ...admissionFlags,
+      "--expected-environment",
+      "local",
+      "--environment-id",
+      "peer",
+    ]).pipe(Effect.flip);
+    assert.strictEqual(conflict._tag, "ThreadUsageError");
+    assert.strictEqual(session.mock.calls.length, 0);
+    assert.strictEqual(clientSessions.issue.mock.calls.length, 0);
+  }).pipe(Effect.scoped, Effect.provide(threadCliLayer)),
 );
 
 it.effect(

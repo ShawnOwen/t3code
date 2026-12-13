@@ -39,6 +39,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  OrchestrationV2SubmissionAdmissionRejectionReason,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -378,6 +379,38 @@ export class OrchestratorCommandPreviouslyRejectedError extends Schema.TaggedErr
   override get message(): string {
     return `Command ${this.commandId} was previously rejected: ${this.detail}`;
   }
+}
+
+const SUBMISSION_ADMISSION_REFUSAL = "T3 submission refused: ";
+const isAdmissionRejectionReason = Schema.is(OrchestrationV2SubmissionAdmissionRejectionReason);
+
+function admissionRejectionFromDetail(
+  detail: unknown,
+): OrchestrationV2SubmissionAdmissionRejectionReason | undefined {
+  if (typeof detail !== "string" || !detail.startsWith(SUBMISSION_ADMISSION_REFUSAL)) {
+    return undefined;
+  }
+  const reason = detail.slice(SUBMISSION_ADMISSION_REFUSAL.length);
+  return isAdmissionRejectionReason(reason) ? reason : undefined;
+}
+
+export function submissionAdmissionRejectionReason(
+  error: unknown,
+): OrchestrationV2SubmissionAdmissionRejectionReason | undefined {
+  return isOrchestratorDispatchError(error) && error.commandType === "message.dispatch"
+    ? admissionRejectionFromDetail(error.cause)
+    : undefined;
+}
+
+function submissionAdmissionError(
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  reason: OrchestrationV2SubmissionAdmissionRejectionReason,
+): OrchestratorDispatchError {
+  return new OrchestratorDispatchError({
+    commandId: command.commandId,
+    commandType: command.type,
+    cause: SUBMISSION_ADMISSION_REFUSAL + reason,
+  });
 }
 
 export class OrchestratorCommandIdConflictError extends Schema.TaggedError<OrchestratorCommandIdConflictError>()(
@@ -7670,6 +7703,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    const admission = command.admission;
+    if (
+      admission !== undefined &&
+      (command.dispatchMode.type !== "queue_after_active" ||
+        command.deliveryIntent !== undefined ||
+        command.notification !== undefined ||
+        command.scheduledTaskId !== undefined ||
+        command.restartContinuationOfRunId !== undefined ||
+        command.usageLimitContinuationOfRunId !== undefined ||
+        command.manualContinuationOfRunId !== undefined ||
+        command.steerFollowUpOfRunId !== undefined ||
+        command.guestMessageId !== undefined ||
+        command.delegatedCompletion !== undefined ||
+        command.idleCompaction !== undefined)
+    ) {
+      return yield* submissionAdmissionError(command, "unsupported_delivery");
+    }
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
     // its busy check below looks for a delegated result's message under any old run.
@@ -7692,6 +7742,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (admission !== undefined) {
+      if (projection.thread.projectId !== admission.expectedProjectId) {
+        return yield* submissionAdmissionError(command, "project_changed");
+      }
+      const outstanding = projection.runs.filter(
+        (run) => run.status === "queued" || isActiveRun(run),
+      );
+      // Without an active run, an existing queued run retains its place until its own wake.
+      if (
+        outstanding.length >= admission.maxOutstanding ||
+        (outstanding.length > 0 && !outstanding.some(isActiveRun))
+      ) {
+        return yield* submissionAdmissionError(command, "destination_busy");
+      }
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -8491,6 +8556,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const incomingMessage = { ...command, delegatedCompletion };
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
+      admission === undefined &&
       command.modelSelection === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
@@ -8507,6 +8573,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !isBufferedProviderNotification(incomingMessage)
     ) {
       modelSelection = queueTailModelSelection(projection);
+    }
+    if (
+      admission !== undefined &&
+      (modelSelection.instanceId !== admission.expectedProviderInstanceId ||
+        modelSelection.model !== admission.expectedModel)
+    ) {
+      return yield* submissionAdmissionError(command, "model_changed");
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
@@ -16950,6 +17023,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     receipt: CommandReceiptV2,
   ) {
     if (receipt.status === "rejected") {
+      if (
+        command.type === "message.dispatch" &&
+        command.admission !== undefined &&
+        receipt.threadId === command.threadId &&
+        receipt.commandType === command.type
+      ) {
+        const reason = admissionRejectionFromDetail(receipt.error);
+        if (reason !== undefined) return yield* submissionAdmissionError(command, reason);
+      }
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
         commandType: command.type,
@@ -17037,6 +17119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
       command.type === "message.dispatch" &&
+      command.admission === undefined &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
@@ -17097,13 +17180,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
           const rejectedAt = yield* DateTime.now;
+          const submissionRefusal = submissionAdmissionRejectionReason(cause);
           const receipt = yield* eventSink
             .commitRejectedCommand({
               commandId: command.commandId,
               threadId: commandThreadId(command),
               commandType: command.type,
               rejectedAt,
-              error: cause instanceof Error ? cause.message : String(cause),
+              error:
+                submissionRefusal !== undefined
+                  ? SUBMISSION_ADMISSION_REFUSAL + submissionRefusal
+                  : cause instanceof Error
+                    ? cause.message
+                    : String(cause),
             })
             .pipe(
               Effect.mapError(
