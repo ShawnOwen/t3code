@@ -2649,3 +2649,10 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+[data-chat-column] [data-chat-message-id]:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+  background-color: color-mix(in srgb, var(--primary) 9%, transparent);
+}

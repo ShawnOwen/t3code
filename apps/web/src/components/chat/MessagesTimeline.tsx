@@ -6,7 +6,8 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { hasMacChatShortcuts } from "../../chatShortcuts";
-import { installReadAloudShortcut } from "../../speech/readAloudShortcut";
+import { useMessageFocus } from "./useMessageFocus";
+import { MessageFocusContext } from "./MessageActions";
 import { useReadAloudFailure } from "./MessageReadAloudButton";
 import { stopMessageReadAloud, toggleLatestReadAloud } from "../../speech/messageReadAloud";
 import { MarkdownFindContext } from "./markdownFindContext";
@@ -436,14 +437,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the desktop keyboard listener and speech queue to this thread.
   useEffect(() => {
-    const dispose = hasMacChatShortcuts()
-      ? installReadAloudShortcut(window, toggleLatest)
-      : undefined;
-    return () => {
-      dispose?.();
-      stopMessageReadAloud(routeThreadKey);
-    };
-  }, [routeThreadKey, toggleLatest]);
+    return () => stopMessageReadAloud(routeThreadKey);
+  }, [routeThreadKey]);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -881,6 +876,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
+  const messageFocus = useMessageFocus(
+    timelineViewportElement,
+    listIdentityKey,
+    rows,
+    (index) => {
+      navigateTimeline();
+      void listRef.current?.scrollToIndex({
+        index,
+        animated: false,
+        viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+      });
+    },
+    toggleLatest,
+    hasMacChatShortcuts(),
+    routeThreadKey,
+  );
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
@@ -891,6 +902,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const firstMessageRow = rows.find(isMessageRow);
   const lastMessageRow = rows.findLast(isMessageRow);
   const alwaysRenderKeys = [
+    ...(messageFocus.rowId &&
+    messageFocus.rowId !== firstMessageRow?.id &&
+    messageFocus.rowId !== lastMessageRow?.id
+      ? [messageFocus.rowId]
+      : []),
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
@@ -1394,7 +1410,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <MessageFocusContext value={messageFocus.select}>
+              <TimelineRowContent row={item} />
+            </MessageFocusContext>
           </AudioPreviewUnmountContext>
         </div>
       </div>

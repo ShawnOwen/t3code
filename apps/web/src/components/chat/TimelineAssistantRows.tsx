@@ -22,6 +22,7 @@ import {
   useProject,
   useQuietThreadShell,
 } from "../../state/entities";
+import { useMessageActions } from "./MessageActions";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { MessageReadAloudButton } from "./MessageReadAloudButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -49,12 +50,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
+  const messageActions = useMessageActions(row.message.id, text);
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div {...messageActions} className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div data-thread-find-text="true">
           <AssistantCitationSource
@@ -124,8 +126,9 @@ export function SentMessageTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
 
+  const messageActions = useMessageActions(row.id, row.text);
   return (
-    <div className="min-w-0 px-1 py-0.5">
+    <div {...messageActions} className="min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
@@ -189,6 +192,7 @@ function AssistantForkButton({
                 () => setBusy(false),
               );
             }}
+            data-chat-message-extra="fork"
             aria-label={gt("Fork from this response")}
           />
         }
@@ -323,6 +327,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
             size="xs"
             variant="ghost-muted"
             onClick={reply}
+            data-chat-message-extra="reply"
             aria-label={gt("Reply to this response")}
           />
         }

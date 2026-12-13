@@ -1,3 +1,4 @@
+import { readLocalApi } from "../../localApi";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { flushSync } from "react-dom";
@@ -229,6 +230,43 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
+
+it("opens the message menu on an older prompt and speaks its full text", async () => {
+  const entries = [
+    message("Older **prompt**", {}, "older"),
+    message("Newest", { role: "assistant" }, "newest"),
+  ];
+  await using screen = await renderElement(
+    <div data-chat-column="" style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+      <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+      <div data-testid="composer-editor" contentEditable />
+    </div>,
+  );
+  using menu = vi.spyOn(readLocalApi()!.contextMenu, "show").mockResolvedValue("read");
+  using speak = vi.spyOn(window.speechSynthesis, "speak").mockImplementation(() => {});
+  using _cancel = vi.spyOn(window.speechSynthesis, "cancel").mockImplementation(() => {});
+  using _voices = vi
+    .spyOn(window.speechSynthesis, "getVoices")
+    .mockReturnValue([
+      { localService: true, default: true, lang: "en-US", name: "local", voiceURI: "local" },
+    ]);
+  using _setter = vi
+    .spyOn(SpeechSynthesisUtterance.prototype, "voice", "set")
+    .mockImplementation(() => {});
+  screen.container.querySelector<HTMLElement>('[data-testid="composer-editor"]')!.focus();
+  await userEvent.keyboard("{Shift>}{ArrowUp}{ArrowUp}{/Shift}");
+  const prompt = screen.container.querySelector<HTMLElement>('[data-chat-message-id="older"]')!;
+  expect(document.activeElement).toBe(prompt);
+  await act(async () => {
+    prompt.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
+    );
+  });
+  expect(menu.mock.calls[0]?.[0].map((item) => item.id)).toEqual(
+    expect.arrayContaining(["copy", "read"]),
+  );
+  expect(speak.mock.calls[0]?.[0].text).toBe("Older prompt.");
+});
 
 it("reads prompts and replies aloud and cancels playback when the thread changes", async () => {
   const entries = [

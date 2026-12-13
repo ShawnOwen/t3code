@@ -1,6 +1,7 @@
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
+import { hasMacChatShortcuts } from "../../chatShortcuts";
 import { Button } from "../ui/button";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -40,6 +41,8 @@ export const MessageCopyButton = memo(function MessageCopyButton({
       <TooltipTrigger
         render={
           <Button
+            data-chat-message-action={labelProp ? undefined : "copy"}
+            data-chat-message-extra={labelProp ? "link" : undefined}
             aria-label={label}
             disabled={isCopied}
             onClick={() => copyToClipboard(text)}
@@ -55,6 +58,9 @@ export const MessageCopyButton = memo(function MessageCopyButton({
       </TooltipTrigger>
       <TooltipPopup>
         <p>{label}</p>
+        {!labelProp && hasMacChatShortcuts() && (
+          <p className="text-xs">{gt("Copy focused message")} (⌘C)</p>
+        )}
       </TooltipPopup>
     </Tooltip>
   );

@@ -49,6 +49,7 @@ export function MessageReadAloudButton({ messageId, text }: { messageId: string;
       <TooltipTrigger
         render={
           <Button
+            data-chat-message-action="read"
             aria-label={label}
             type="button"
             size="xs"
@@ -77,6 +78,10 @@ function PlaybackHint({ threadKey }: { threadKey: string }) {
   );
   return (
     <div className="text-xs">
+      <div>{gt("Navigate messages")} (⇧↑ / ⇧↓)</div>
+      <div>
+        {gt("Read focused message")} {`(${readAloudShortcut.label})`}
+      </div>
       {active ? gt("Pause or resume") : gt("Read latest reply")}
       {` (${readAloudShortcut.label})`}
     </div>
