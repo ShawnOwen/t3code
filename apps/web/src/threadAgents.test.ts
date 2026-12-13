@@ -3,7 +3,9 @@ import { EnvironmentId, ThreadAgentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentNameFromTitle,
   assignedAgentId,
+  buildThreadAgentDirectory,
   buildThreadAgentMenuItems,
   isThreadAgentAction,
   matchesThreadAgentFilter,
@@ -15,8 +17,12 @@ import {
 const here = EnvironmentId.make("here");
 const there = EnvironmentId.make("there");
 
-const thread = (id: string, agent?: EnvironmentThreadShell["agent"], environmentId = here) =>
-  ({ id: ThreadId.make(id), environmentId, agent }) as EnvironmentThreadShell;
+const thread = (
+  id: string,
+  agent?: EnvironmentThreadShell["agent"],
+  environmentId = here,
+  title = id,
+) => ({ id: ThreadId.make(id), environmentId, agent, title }) as EnvironmentThreadShell;
 const main = (name: string, environmentId = here) =>
   thread(
     `${name}-main`,
@@ -36,8 +42,10 @@ const child = (id: string, environmentId = here) =>
   thread(`${id}-child`, { kind: "child", id: ThreadAgentId.make(id) }, environmentId);
 
 const plain = thread("plain");
+const titled = thread("titled", undefined, here, "AGENT_SLACK_FLEET");
 const threads = [
   plain,
+  titled,
   main("Ops"),
   child("ops"),
   main("Billing"),
@@ -53,12 +61,22 @@ const matching = (filter: string) =>
 describe("agent filter", () => {
   it("separates agents, one agent's sessions, and everything else", () => {
     expect(matching("all")).toHaveLength(threads.length);
-    expect(matching("agents")).toEqual(["here/Ops-main", "here/Billing-main"]);
+    expect(matching("agents")).toEqual([
+      "here/titled",
+      "here/Ops-main",
+      "here/ops-child",
+      "here/Billing-main",
+    ]);
     expect(matching(threadAgentFilterKey(here, "ops"))).toEqual([
       "here/Ops-main",
       "here/ops-child",
     ]);
-    expect(matching("none")).toEqual(["here/plain", "here/removed-child", "there/ops-child"]);
+    expect(matching("none")).toEqual([
+      "here/plain",
+      "here/titled",
+      "here/removed-child",
+      "there/ops-child",
+    ]);
   });
 
   it("shows every session while the chosen agent is missing", () => {
@@ -66,6 +84,43 @@ describe("agent filter", () => {
     expect(resolveThreadAgentFilter(ops, mains)).toBe(ops);
     expect(resolveThreadAgentFilter(ops, [])).toBe("all");
     expect(resolveThreadAgentFilter("agents", [])).toBe("agents");
+  });
+});
+
+describe("agent directory", () => {
+  it("nests each agent's threads and lists agent-titled threads apart", () => {
+    const directory = buildThreadAgentDirectory(threads, mains);
+    expect(
+      directory.agents.map(({ main, threads }) => [main.id, threads.map(({ id }) => id)]),
+    ).toEqual([
+      ["Billing-main", []],
+      ["Ops-main", ["ops-child"]],
+    ]);
+    expect(directory.notSetUp).toEqual([{ thread: titled, name: "Slack Fleet" }]);
+  });
+
+  it("keeps an agent whose main thread is in another project", () => {
+    const { agents } = buildThreadAgentDirectory([plain, child("ops")], mains);
+    expect(agents.map(({ main }) => main.agent.name)).toEqual(["Ops"]);
+  });
+
+  it.each([
+    ["AGENT_SLACK_FLEET_ORCHESTRATOR", "Slack Fleet Orchestrator"],
+    ["AGENT BUILDER TEMPLATE - SALT AGENT SDK", "Builder Template"],
+    ["AGENT_CALENDAR OPTIMIZER & PRIORITIZER", "Calendar Optimizer & Prioritizer"],
+    ["AGENT_TEAM — SALT access, onboarding", "Team"],
+    ["AGENT_SHEET_AUDITOR_ SALT | 2027", "Sheet Auditor"],
+    ["AGENT_DEVICE_CONNECTIONS_LAN_SSH Track every cable", "Device Connections LAN SSH"],
+    ["AGENT_Supabase Operations & PR Handoffs", "Supabase Operations & PR Handoffs"],
+    ["AGENT_VENDOR MANAGER https://example.com/x", "Vendor Manager"],
+    ["AGENT_TBD LOCATION AND NAME", "TBD Location and Name"],
+    ["AGENT_FFM", "FFM"],
+    ["AGENT_", null],
+    ["AGENT_ — ", null],
+    ["Agent bridge handshake", null],
+    ["STACKS AGENT ROUTING", null],
+  ])("reads an agent name from %s", (title, name) => {
+    expect(agentNameFromTitle(title)).toBe(name);
   });
 });
 

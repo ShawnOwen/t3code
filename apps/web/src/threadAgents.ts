@@ -14,6 +14,7 @@ export type ThreadAgentMainShell = EnvironmentThreadShell & {
 };
 
 type AgentThread = Pick<EnvironmentThreadShell, "environmentId" | "agent">;
+type TitledAgentThread = AgentThread & Pick<EnvironmentThreadShell, "title">;
 
 /** The main thread of each agent, by agent name. */
 export function threadAgentMains(
@@ -40,6 +41,78 @@ export function agentMainOf(
   );
 }
 
+const AGENT_TITLE = /^AGENT[_\s]+(.+)$/s;
+const NAME_END = /\s[-–—|·]\s|:\s|_\s|https?:/;
+const SMALL_WORDS = new Set(["and", "for", "of", "or", "the", "to"]);
+
+/**
+ * The agent name in a title such as `AGENT_SLACK_FLEET`.
+ * Only the all-caps prefix counts, so "Agent bridge handshake" stays an ordinary thread.
+ */
+export function agentNameFromTitle(title: string): string | null {
+  const rest = AGENT_TITLE.exec(title.trim())?.[1];
+  if (rest === undefined) return null;
+  const words = (rest.split(NAME_END, 1)[0] ?? "").split(/[_\s]+/).filter(Boolean);
+  // "DEVICE CONNECTIONS Track every cable" is a name followed by a description.
+  const mixed = words.findIndex((word) => word !== word.toUpperCase());
+  const name = (mixed >= 2 ? words.slice(0, mixed) : words)
+    .map((word, index) => {
+      if (word !== word.toUpperCase()) return word;
+      const lower = word.toLowerCase();
+      if (index > 0 && SMALL_WORDS.has(lower)) return lower;
+      return word.length <= 3 ? word : lower.replace(/\p{L}/u, (letter) => letter.toUpperCase());
+    })
+    .join(" ")
+    .slice(0, 80)
+    .trim();
+  return /[\p{L}\p{N}]/u.test(name) ? name : null;
+}
+
+/** The name to offer for a thread titled like an agent that was never set up. */
+function unsetAgentName(thread: Pick<EnvironmentThreadShell, "agent" | "title">): string | null {
+  return thread.agent ? null : agentNameFromTitle(thread.title);
+}
+
+export interface ThreadAgentDirectory {
+  readonly agents: ReadonlyArray<{
+    readonly main: ThreadAgentMainShell;
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  }>;
+  readonly notSetUp: ReadonlyArray<{
+    readonly thread: EnvironmentThreadShell;
+    readonly name: string;
+  }>;
+}
+
+/**
+ * Each agent with its threads, then the threads only titled like one.
+ * An agent is listed when its main thread or any of its threads is in `threads`.
+ */
+export function buildThreadAgentDirectory(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  mains: ReadonlyArray<ThreadAgentMainShell>,
+): ThreadAgentDirectory {
+  const threadsByMain = new Map<ThreadAgentMainShell, EnvironmentThreadShell[]>();
+  const notSetUp: Array<ThreadAgentDirectory["notSetUp"][number]> = [];
+  for (const thread of threads) {
+    const main = agentMainOf(thread, mains);
+    if (main) {
+      const listed = threadsByMain.get(main) ?? [];
+      if (thread.agent?.kind === "child") listed.push(thread);
+      threadsByMain.set(main, listed);
+    }
+    const name = unsetAgentName(thread);
+    if (name !== null) notSetUp.push({ thread, name });
+  }
+  return {
+    agents: mains.flatMap((main) => {
+      const listed = threadsByMain.get(main);
+      return listed ? [{ main, threads: listed }] : [];
+    }),
+    notSetUp: notSetUp.sort((left, right) => left.name.localeCompare(right.name)),
+  };
+}
+
 /** Stored as is: "all", "agents", "none", or one agent's key. */
 export type ThreadAgentFilter = string;
 
@@ -60,13 +133,13 @@ export function resolveThreadAgentFilter(
 }
 
 export function matchesThreadAgentFilter(
-  thread: AgentThread,
+  thread: TitledAgentThread,
   filter: ThreadAgentFilter,
   mains: ReadonlyArray<ThreadAgentMainShell>,
 ): boolean {
   if (filter === "all") return true;
-  if (filter === "agents") return thread.agent?.kind === "main";
   const main = agentMainOf(thread, mains);
+  if (filter === "agents") return main !== null || unsetAgentName(thread) !== null;
   return filter === "none"
     ? main === null
     : main !== null && threadAgentFilterKey(main.environmentId, main.agent.id) === filter;
