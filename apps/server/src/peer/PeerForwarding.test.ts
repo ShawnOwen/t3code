@@ -85,7 +85,7 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
   );
   const users = { ...liveThreadShell(usersThread, { runtimeMode: "auto" }), projectId: boxProject };
   const run = (status: OrchestrationV2Run["status"]) =>
-    ({ id: boxRun, status }) as unknown as OrchestrationV2Run;
+    ({ id: boxRun, status, modelSelection: base.modelSelection }) as unknown as OrchestrationV2Run;
   const shellOf = (threadId: ThreadId): Effect.Effect<OrchestrationV2ThreadShell | null> =>
     threadId === boxThread ? linked : Effect.succeed(threadId === usersThread ? users : null);
   const projectionOf = (threadId: ThreadId) =>
@@ -100,7 +100,11 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
     getShellSnapshot: () => linked.pipe(Effect.map((shell) => ({ threads: [shell] }) as never)),
     sendToThread: (input) =>
       Ref.update(seen, (current) => ({ ...current, sends: [...current.sends, input] })).pipe(
-        Effect.as({ run: run("running"), delivery: "started" } as never),
+        Effect.as({
+          run: run("running"),
+          message: { text: input.text },
+          delivery: "started",
+        } as never),
       ),
     dispatch: (command) =>
       Ref.update(seen, (current) => ({
@@ -220,6 +224,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
     box,
     Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.layerAdmissionToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
     ).pipe(
@@ -275,6 +280,7 @@ const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const layerHere = Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
+    McpHttpServer.layerAdmissionToolkit,
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit,
   ).pipe(
@@ -369,13 +375,97 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call };
+  const callAsClient = (name: string, args: Record<string, unknown>, ownerSession?: string) =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...scopeOf("outside-client"),
+        requestNamespace: `client:${ownerSession ?? "session-1"}`,
+        thread: undefined,
+        client:
+          ownerSession === undefined
+            ? { sessionId: "session-1", label: "claude.ai", access: "read-only" }
+            : {
+                sessionId: ownerSession,
+                label: "t3-thread-cli",
+                access: "full-access",
+                admissionCli: true,
+              },
+      }),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+    );
+  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("pins forwarded admission and preserves the owner retry key between CLI sessions", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const guarded = "t3_thread_send_if_admitted";
+      const args = {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "One guarded turn.",
+        clientRequestId: "guarded-1",
+        admission: {
+          expectedEnvironmentId: box.environmentId,
+          expectedProjectId: boxProject,
+          expectedProviderInstanceId: "codex",
+          expectedModel: "gpt-5",
+          maxOutstanding: 1,
+        },
+      };
+      expect((yield* a.callAsClient(guarded, args)).isError).toBe(true);
+      expect(yield* a.call("thread:laptop-full", guarded, args).pipe(Effect.flip)).toMatchObject({
+        _tag: "InvalidParams",
+      });
+      const { expectedEnvironmentId: _unused, ...unpinned } = args.admission;
+      for (const admission of [
+        unpinned,
+        { ...unpinned, expectedEnvironmentId: laptop.environmentId },
+      ]) {
+        expect(
+          (yield* a.callAsClient(
+            guarded,
+            {
+              ...args,
+              admission,
+            },
+            "owner",
+          )).isError,
+        ).toBe(true);
+      }
+      expect(
+        (yield* a.callAsClient(guarded, { ...args, threadId: usersThread }, "owner")).isError,
+      ).toBe(true);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(0);
+      const first = yield* a.callAsClient(guarded, args, "owner");
+      expect(first.isError, JSON.stringify(first.content)).not.toBe(true);
+      expect(first.structuredContent).toMatchObject({
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        runId: boxRun,
+        delivery: "started",
+      });
+      const retried = yield* a.callAsClient(guarded, args, "owner-retry");
+      expect(retried.structuredContent).toEqual(first.structuredContent);
+      const { sends } = yield* Ref.get(seen);
+      expect(sends).toHaveLength(2);
+      expect(sends[0]?.admission).toEqual(args.admission);
+      expect(sends[0]?.commandId).toBe(sends[1]?.commandId);
+      expect(sends[0]?.messageId).toBe(sends[1]?.messageId);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(

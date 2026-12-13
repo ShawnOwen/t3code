@@ -71,7 +71,7 @@ import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
-import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { AdmissionToolkit, OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
   PreviewSnapshotTool,
@@ -1010,6 +1010,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "create_threads",
   "t3_thread_launch",
   "t3_thread_send",
+  "t3_thread_send_if_admitted",
   "t3_thread_send_attachments",
   "schedule_task",
   "run_scheduled_task_now",
@@ -1043,6 +1044,7 @@ const resultThreadKeys = ["childThreadId", "targetThreadId", "boundThreadId", "t
 const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
   if (typeof content !== "object" || content === null) return [];
   const record = content as Readonly<Record<string, unknown>>;
+  if (record.admitted === false) return [];
   if (Array.isArray(record.threads)) return record.threads.flatMap(resultThreadIds);
   const key = resultThreadKeys.find((candidate) => typeof record[candidate] === "string");
   return key === undefined ? [] : [record[key] as string];
@@ -1326,6 +1328,11 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
+export const layerAdmissionToolkit = toolkitRegistration(
+  AdmissionToolkit,
+  OrchestratorHandlers.admissionLayer,
+).pipe(Layer.provide(OrchestratorMcpService.layer));
+
 export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
@@ -1473,6 +1480,7 @@ export const layerToolSearch = Layer.mergeAll(
 export const layer = layerMcpTransport(
   Layer.mergeAll(
     layerTools,
+    layerAdmissionToolkit,
     layerToolSearch,
     toolkitRegistration(ProjectImportTools.toolkit, ProjectImportTools.layer),
   ),

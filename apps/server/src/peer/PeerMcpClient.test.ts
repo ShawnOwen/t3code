@@ -4,6 +4,8 @@ import {
   EnvironmentId,
   OrchestrationV2LinkedSender,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadSendIfAdmittedResult,
+  OrchestratorMcpThreadSendResult,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -48,8 +50,12 @@ const toolkit = Toolkit.make(
   }),
 );
 
-/** One `probe` call to a linked peer at a remote address, answered by `http`. */
-const probeThrough = Effect.fn(function* (http: HttpClient.HttpClient) {
+/** One tool call to a linked peer at a remote address, answered by `http`. */
+const callThrough = Effect.fn(function* <S extends Schema.Decoder<unknown>>(
+  http: HttpClient.HttpClient,
+  tool: string,
+  success: S,
+) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
     PeerMcpClient.layer.pipe(
@@ -80,12 +86,77 @@ const probeThrough = Effect.fn(function* (http: HttpClient.HttpClient) {
   );
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
-    tool: "probe",
+    tool,
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
-    success: Result,
+    success,
   });
 });
+
+const replyWith = (value: unknown, structuredContent?: unknown) => {
+  let requests = 0;
+  return HttpClient.make((request) =>
+    Effect.sync(() => {
+      const index = requests++;
+      if (index > 2) throw new Error("Unexpected retry");
+      const result = {
+        content: [{ type: "text", text: JSON.stringify(value) }],
+        structuredContent,
+      };
+      return HttpClientResponse.fromWeb(
+        request,
+        new Response(index === 2 ? JSON.stringify({ result }) : "", {
+          status: index === 1 ? 202 : 200,
+          headers: { "mcp-session-id": "session" },
+        }),
+      );
+    }),
+  );
+};
+
+it.effect("rejects ambiguous guarded peer receipts without changing ordinary sends", () =>
+  Effect.gen(function* () {
+    const send = {
+      threadId: "thread-1",
+      messageId: "message-1",
+      runId: "run-1",
+      status: "running",
+      delivery: "started",
+    };
+    const environmentId = "environment-box";
+    const accepted = { ...send, environmentId };
+    const refused = {
+      environmentId,
+      threadId: send.threadId,
+      admitted: false,
+      reason: "destination_busy",
+    };
+    const guarded = (value: unknown, structuredContent?: unknown) =>
+      callThrough(
+        replyWith(value, structuredContent),
+        "t3_thread_send_if_admitted",
+        OrchestratorMcpThreadSendIfAdmittedResult,
+      ).pipe(Effect.flatten);
+    expect(yield* guarded(accepted, accepted)).toEqual(accepted);
+    expect(yield* guarded(refused)).toEqual(refused);
+    for (const attempt of [
+      guarded({ ...accepted, ...refused }),
+      guarded({ ...refused, runId: send.runId }),
+      guarded({ ...accepted, status: "idle" }),
+      guarded({ ...accepted, unknownField: "extra" }),
+      guarded(accepted, refused),
+      guarded(refused, { ...refused, runId: send.runId }),
+    ]) {
+      expect(yield* attempt.pipe(Effect.flip)).toMatchObject({ code: "orchestration_error" });
+    }
+    const ordinary = yield* callThrough(
+      replyWith({ ...send, unknownField: "extra" }),
+      "t3_thread_send",
+      OrchestratorMcpThreadSendResult,
+    );
+    expect(yield* ordinary).toEqual(send);
+  }),
+);
 
 const probeResult = JSON.stringify({
   result: { content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }] },
@@ -426,7 +497,7 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
         );
       }),
     );
-    const probe = yield* probeThrough(http);
+    const probe = yield* callThrough(http, "probe", Result);
 
     for (const requestsBeforeStall of [1, 2]) {
       const stalled = yield* probe.pipe(Effect.flip, Effect.forkScoped);

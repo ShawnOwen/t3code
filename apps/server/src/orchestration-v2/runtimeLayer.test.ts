@@ -9864,6 +9864,243 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  const guardedThread = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const { send, runFor } = yield* queueTestThread(threadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const submit = (suffix: string) => ({
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`${threadId}:${suffix}`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:${suffix}`),
+        text: suffix,
+        attachments: [],
+        admission: {
+          expectedProjectId: projectId,
+          expectedProviderInstanceId: modelSelection.instanceId,
+          expectedModel: modelSelection.model,
+          maxOutstanding: 1,
+        },
+        dispatchMode: { type: "queue_after_active" as const },
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+      });
+      return { send, runFor, submit };
+    });
+
+  it.effect.each(["thread.archive", "thread.delete", "steer", "promoted_queued_to_steer"] as const)(
+    "refuses guarded admission without changing the queue after %s",
+    (change) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`guarded-admission-${change}`);
+        const { send, runFor, submit } = yield* guardedThread(threadId);
+        const candidate = submit("conditional");
+        if (change === "thread.archive" || change === "thread.delete") {
+          yield* orchestrator.dispatch({
+            type: change,
+            commandId: CommandId.make(`${threadId}:close`),
+            threadId,
+          });
+        } else {
+          yield* send("first", "user", true);
+          const run = yield* runFor("first");
+          const initial = yield* orchestrator.getThreadProjection(threadId);
+          const first = initial.turnItems.find((item) => item.type === "user_message");
+          assert.isDefined(first);
+          const messageId = MessageId.make(`${threadId}:steer`);
+          const now = yield* DateTime.now;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          // Apply directly so the run-end reaction cannot consume the pending steer before the send.
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:message`),
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...initial.messages[0]!, id: messageId, text: "Earlier input" },
+          });
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:pending`),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...first,
+              id: TurnItemId.make(`${threadId}:steer`),
+              messageId,
+              text: "Earlier input",
+              ordinal: first.ordinal + 1,
+              inputIntent: change,
+              status: "pending",
+              completedAt: null,
+            },
+          });
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          });
+        }
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const refused = yield* orchestrator.dispatch(candidate).pipe(Effect.flip);
+        assert.equal(Orchestrator.submissionAdmissionRejectionReason(refused), "destination_busy");
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(after.runs, before.runs);
+        assert.deepEqual(after.messages, before.messages);
+        assert.deepEqual(after.turnItems, before.turnItems);
+        assert.deepEqual(yield* outbox.listByCommandId(candidate.commandId), []);
+      }),
+  );
+
+  it.effect("never returns an admission decision for a key already owned by a project", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("guarded-project-conflict");
+      const { submit, send } = yield* guardedThread(threadId);
+      const command = submit("shared");
+      const project = {
+        commandId: command.commandId,
+        projectId: command.admission.expectedProjectId,
+        commandType: "project.create",
+        rejectedAt: yield* DateTime.now,
+        error: "project already exists",
+      };
+      const original = yield* eventSink.commitRejectedProjectCommand(project);
+      const mismatched = {
+        ...command,
+        admission: { ...command.admission, expectedModel: "stale" },
+      };
+      const assertConflict = (attempt: typeof command) =>
+        Effect.gen(function* () {
+          const conflict = yield* orchestrator.dispatch(attempt).pipe(Effect.flip);
+          assert.strictEqual(conflict._tag, "OrchestratorDispatchError");
+          assert.isUndefined(Orchestrator.submissionAdmissionRejectionReason(conflict));
+        });
+      yield* assertConflict(mismatched);
+      yield* assertConflict(command);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+      yield* send("earlier", "user", true);
+      // The same request now fails the capacity check before checking the model.
+      yield* assertConflict(mismatched);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+      assert.deepEqual(yield* eventSink.commitRejectedProjectCommand(project), original);
+    }),
+  );
+
+  it.effect("never releases a lease when a different thread wins the request ID", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const busyId = ThreadId.make("guarded-busy");
+      const availableId = ThreadId.make("guarded-available");
+      const busy = yield* guardedThread(busyId);
+      const available = yield* guardedThread(availableId);
+      yield* busy.send("earlier", "user", true);
+      const losing = busy.submit("shared");
+      const winning = {
+        ...available.submit("shared"),
+        commandId: losing.commandId,
+        messageId: losing.messageId,
+      };
+      const reject = eventSink.commitRejectedCommand;
+      // Commit on the other thread after the first lookup and before the rejected
+      // insert. The real store then answers with the existing acceptance.
+      const race = vi
+        .spyOn(eventSink, "commitRejectedCommand")
+        .mockImplementationOnce((input) =>
+          orchestrator.dispatch(winning).pipe(Effect.orDie, Effect.andThen(reject(input))),
+        );
+      try {
+        const conflict = yield* orchestrator.dispatch(losing).pipe(Effect.flip);
+        assert.strictEqual(conflict._tag, "OrchestratorCommandIdConflictError");
+        assert.isUndefined(Orchestrator.submissionAdmissionRejectionReason(conflict));
+        assert.isTrue((yield* orchestrator.dispatch(winning)).replayed);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(availableId)).runs, 1);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(busyId)).runs, 1);
+      } finally {
+        race.mockRestore();
+      }
+    }),
+  );
+
+  it.effect("serializes guarded submissions and replays their acceptance or refusal", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("guarded-thread-submit");
+      const { submit } = yield* guardedThread(threadId);
+      for (const [suffix, mismatch, reason] of [
+        ["project", { expectedProjectId: ProjectId.make("moved") }, "project_changed"],
+        ["provider", { expectedProviderInstanceId: alternateInstanceId }, "model_changed"],
+        ["model", { expectedModel: "stale" }, "model_changed"],
+      ] as const) {
+        const command = submit(suffix);
+        const result = yield* orchestrator
+          .dispatch({ ...command, admission: { ...command.admission, ...mismatch } })
+          .pipe(Effect.result);
+        assert.strictEqual(
+          result._tag === "Failure"
+            ? Orchestrator.submissionAdmissionRejectionReason(result.failure)
+            : undefined,
+          reason,
+        );
+      }
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+      const candidates = [submit("first"), submit("second")] as const;
+      const results = yield* Effect.all(
+        [orchestrator.dispatch(candidates[0]), orchestrator.dispatch(candidates[1])],
+        { concurrency: "unbounded", mode: "result" },
+      );
+      const acceptedIndex = results[0]._tag === "Success" ? 0 : 1;
+      const otherIndex = acceptedIndex === 0 ? 1 : 0;
+      assert.strictEqual(results[acceptedIndex]._tag, "Success");
+      const refused = results[otherIndex];
+      assert.strictEqual(
+        refused._tag === "Failure"
+          ? Orchestrator.submissionAdmissionRejectionReason(refused.failure)
+          : undefined,
+        "destination_busy",
+      );
+      const duplicate = yield* orchestrator.dispatch(candidates[acceptedIndex]);
+      assert.isTrue(duplicate.replayed);
+      // A refusal must still replay once the winner has freed the slot.
+      const [winner] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.isDefined(winner);
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${winner.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: winner.id,
+            occurredAt: now,
+            payload: { ...winner, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const replay = yield* orchestrator.dispatch(candidates[otherIndex]).pipe(Effect.result);
+      assert.strictEqual(
+        replay._tag === "Failure"
+          ? Orchestrator.submissionAdmissionRejectionReason(replay.failure)
+          : undefined,
+        "destination_busy",
+      );
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(projection.runs, 1);
+      assert.lengthOf(projection.messages, 1);
+      assert.strictEqual(projection.runs[0]?.userMessageId, candidates[acceptedIndex].messageId);
+    }),
+  );
+
   it.effect("keeps a model picked ahead of a queued agent message that names none", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -9943,6 +10180,91 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(delivered.status, "starting");
       assert.deepEqual(delivered.modelSelection, pickedSelection);
       assert.deepEqual(after.thread.modelSelection, pickedSelection);
+    }),
+  );
+
+  it.effect("pins the guarded queued agent message model after a later pick", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`runtime-layer-queued-agent-message-later-pick-guarded`);
+      const projectId = ProjectId.make(`${threadId}:project`);
+      const pickedSelection = { ...modelSelection, model: "gpt-5.5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        createdBy: "user",
+        creationSource: "web",
+        title: "Pick while an agent message waits",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:active`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:active`),
+        text: "active",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:agent`),
+        text: "Message from another thread",
+        attachments: [],
+        admission: {
+          expectedProjectId: projectId,
+          expectedProviderInstanceId: modelSelection.instanceId,
+          expectedModel: modelSelection.model,
+          maxOutstanding: 2,
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:pick`),
+        threadId,
+        modelSelection: pickedSelection,
+      });
+      const [active, agent] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.isDefined(active);
+      assert.isDefined(agent);
+      const now = yield* DateTime.now;
+      assert.equal(agent.status, "queued");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${active.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: {
+              ...active,
+              status: "completed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const delivered = after.runs.find((run) => run.id === agent.id)!;
+      assert.equal(delivered.status, "starting");
+      assert.deepEqual(delivered.modelSelection, modelSelection);
     }),
   );
 

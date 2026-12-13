@@ -7,9 +7,12 @@ import { expect, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   CommandId,
+  EnvironmentId,
   EventId,
   GuestMessageId,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -374,6 +377,33 @@ it.effect("a retried response re-claims the preserved pending uploads", () =>
         entry.startsWith("thread-retry-"),
       ),
     ).toHaveLength(2);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("refuses admission fields on the ordinary RPC before processing guest content", () =>
+  Effect.gen(function* () {
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const refused = yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("guarded-rpc"),
+      threadId: ThreadId.make("test-thread"),
+      messageId: MessageId.make("guarded-rpc-message"),
+      guestMessageId: GuestMessageId.make("unread-guest-message"),
+      admission: {
+        expectedEnvironmentId: EnvironmentId.make("other-environment"),
+        expectedProjectId: ProjectId.make("test-project"),
+        expectedProviderInstanceId: ProviderInstanceId.make("codex"),
+        expectedModel: "test",
+        maxOutstanding: 1,
+      },
+      text: "Do not deliver",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(Effect.provide(layerFailingDispatch(captured)), Effect.flip);
+    expect(refused._tag).toBe("OrchestratorCommandRejectedError");
+    expect(captured).toHaveLength(0);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

@@ -778,20 +778,28 @@ const layerBase: Layer.Layer<
       );
     });
 
+    // Project and thread commands share one keyspace. Losing the insert
+    // proves that the key exists, not that our decision was recorded.
+    const existingThreadReceipt = (commandId: CommandId) =>
+      commandReceipts.getByCommandId(commandId).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(`Command ${commandId} was already used by a project command.` as const),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+
     const existingCommandResult =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (commandId: CommandId) {
-        const existing = yield* commandReceipts.getByCommandId(commandId);
-        if (Option.isNone(existing)) {
-          return yield* Effect.die(
-            new Error(`Command receipt ${commandId} disappeared during its transaction.`),
-          );
-        }
+        const receipt = yield* existingThreadReceipt(commandId);
         const storedEvents = yield* eventStore.readByCommandId({ commandId }).pipe(
           Stream.runCollect,
           Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
         );
-        return { receipt: existing.value, storedEvents };
+        return { receipt, storedEvents };
       });
 
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
@@ -924,8 +932,7 @@ const layerBase: Layer.Layer<
           if (inserted) {
             return receipt;
           }
-          const existing = yield* commandReceipts.getByCommandId(input.commandId);
-          return Option.getOrElse(existing, () => receipt);
+          return yield* existingThreadReceipt(input.commandId);
         }),
       );
     });
