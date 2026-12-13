@@ -226,6 +226,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     listActiveSubagentThreadIds: unused,
     listAppOwnedChildThreadIds: unused,
     countThreads: unused,
+    listAgentMainThreads: unused,
     listActiveShellIndex: () => Effect.succeed([]),
     listOlderSettledThreads: unused,
     readShellSnapshot: unused,
@@ -711,6 +712,7 @@ describe("AgentAwarenessRelay", () => {
           ...terminal,
           settledOverride: "settled" as const,
           settledAt: now,
+          agent: null,
           lastVisitedAt: null,
         };
         yield* Ref.set(currentShell, settled);

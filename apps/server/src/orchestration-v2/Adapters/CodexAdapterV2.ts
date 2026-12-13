@@ -112,7 +112,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  codexContextEntries,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -860,10 +863,16 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             },
           )
         : undefined;
-    const additionalContext =
-      t3Context === undefined && Object.keys(appContext).length === 0
+    const { agentInstructions } = input.runtimePolicy;
+    // Its own entries, so the agent's instructions reach the model without T3 Code's MCP tools too.
+    const agentContext =
+      agentInstructions === undefined
         ? undefined
-        : { ...t3Context, ...appContext };
+        : codexContextEntries("t3_code_agent", agentInstructions);
+    const additionalContext =
+      t3Context === undefined && agentContext === undefined && Object.keys(appContext).length === 0
+        ? undefined
+        : { ...t3Context, ...agentContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

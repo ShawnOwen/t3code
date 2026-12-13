@@ -1,4 +1,9 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ModelSelection,
+  type ThreadId,
+  threadAgentSummary,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -50,6 +55,7 @@ import {
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
+  setThreadAgent,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -244,6 +250,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: setThreadAutoSettle,
+      scheduler,
+      concurrency,
+    }),
+    setAgent: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-agent",
+      execute: setThreadAgent,
       scheduler,
       concurrency,
     }),
@@ -542,6 +554,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
+    })),
+    setAgent: optimistic.wrap(commands.setAgent, (thread, input) => ({
+      ...thread,
+      agent: input.agent === null ? null : threadAgentSummary(input.agent),
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

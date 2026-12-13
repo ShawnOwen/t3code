@@ -17,6 +17,7 @@ import {
   ScheduledTaskError,
   ScheduledTask,
   RuntimeRequestId,
+  ThreadAgentId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ServerCommand,
@@ -857,6 +858,79 @@ it.effect("moves a thread through the owner MCP tool and reads back its project"
               Effect.sync(() => {
                 dispatched.push(command);
                 projectId = destination;
+                return { sequence: 8, storedEvents: [] };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("lists agents for anyone and changes them only with full access", () => {
+  const id = ThreadId.make("agent-target");
+  const agent = {
+    kind: "main" as const,
+    id: ThreadAgentId.make("release-desk"),
+    name: "Release Desk",
+    purpose: "Ships releases",
+    instructions: "Never skip the changelog.",
+    accepts: "Release requests",
+    returns: "A version and its notes",
+    projectIds: [],
+    routes: [],
+  };
+  const { kind: _kind, id: agentId, instructions, ...summary } = agent;
+  const shell = McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null });
+  const thread = McpToolAccessTestkit.idleThreadProjection(shell);
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (
+      access: McpInvocationContext.McpClientCaller["access"],
+      input: Record<string, unknown>,
+    ) =>
+      server
+        .callTool({ name: "t3_agent", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const listed = yield* call("auto", { action: "list" });
+    expect(listed.structuredContent).toMatchObject({
+      agents: [{ agentId, ...summary, threadId: id }],
+    });
+    expect(JSON.stringify(listed.structuredContent)).not.toContain(instructions);
+    const one = yield* call("auto", { action: "list", agentId });
+    expect(one.structuredContent).toMatchObject({ agents: [{ agentId, instructions }] });
+
+    const save = { action: "save", threadId: id, profile: { instructions, ...summary } };
+    expect(declaredFailure(yield* call("auto", save))).toMatchObject({ code: "capability_denied" });
+    expect(dispatched).toHaveLength(0);
+
+    const saved = yield* call("full-access", save);
+    expect(saved.structuredContent).toEqual({ threadId: id, agentId });
+    yield* call("full-access", { action: "assign", threadId: id, agentId });
+    yield* call("full-access", { action: "remove", threadId: id });
+    expect(dispatched).toMatchObject([
+      { type: "thread.agent.set", threadId: id, agent },
+      { type: "thread.agent.set", threadId: id, agent: { kind: "child", id: agentId } },
+      { type: "thread.agent.set", threadId: id, agent: null },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () => Effect.succeed(thread),
+            listAgentMainThreads: () => Effect.succeed([{ ...thread.thread, agent }]),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
                 return { sequence: 8, storedEvents: [] };
               }),
           }),

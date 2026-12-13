@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { threadAgentInstructions } from "./ThreadAgents.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -140,6 +142,7 @@ export const layerEnforcingCeiling: Layer.Layer<
 export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   never,
+  | ProjectionStore.ProjectionStoreV2
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
@@ -147,10 +150,32 @@ export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const resolveAgentInstructions = Effect.fn("RuntimePolicyV2.resolveAgentInstructions")(
+      function* (thread: OrchestrationV2AppThread) {
+        if (!thread.agent) return undefined;
+        const agentId = thread.agent.id;
+        const mains = yield* projections.listAgentMainThreads();
+        const main = mains.find((candidate) => candidate.agent.id === agentId);
+        const linked = yield* Effect.forEach(main?.agent.projectIds ?? [], (projectId) =>
+          projects.get(projectId),
+        );
+        return threadAgentInstructions({
+          thread,
+          mains,
+          projects: linked.flatMap(
+            Option.match({
+              onNone: () => [],
+              onSome: (project) => (project.deletedAt === null ? [project] : []),
+            }),
+          ),
+        });
+      },
+    );
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -184,11 +209,23 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        // An agent without its instructions is not that agent, so a failed read fails the turn.
+        const agentInstructions = yield* resolveAgentInstructions(input.thread).pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
+              }),
+          ),
+        );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(agentInstructions === undefined ? {} : { agentInstructions }),
         });
       }),
     });

@@ -7,6 +7,8 @@ import {
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
+  ThreadAgentId,
+  type ThreadAgentMain,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -18,8 +20,10 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import type { ThreadAgentMainThread } from "./ThreadAgents.ts";
 
 const projectId = ProjectId.make("project:runtime-policy");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -78,9 +82,17 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
     },
   }) as ProviderInstance;
 
+// Read at resolve time, so a test can add the agents it needs.
+const agentMainThreads: Array<ThreadAgentMainThread> = [];
+
 const layerWithPolicy = (policy?: ManagedPolicySummary) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        listAgentMainThreads: () => Effect.succeed(agentMainThreads),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -137,6 +149,52 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(acpPermissionDisposition(yield* resolve("auto-accept-edits"), request), "ask");
       assert.equal(acpPermissionDisposition(yield* resolve("full-access"), request), "allow");
     }),
+  );
+
+  it.effect("tells each of an agent's threads its role, projects and routes", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread({ now, worktreePath: "/worktree" });
+      const agentThread = (name: string, instructions: string, routes: ThreadAgentMain["routes"]) =>
+        ({
+          ...thread,
+          id: ThreadId.make(`thread:${name}`),
+          agent: {
+            kind: "main",
+            id: ThreadAgentId.make(name),
+            name,
+            purpose: `${name} purpose`,
+            instructions,
+            accepts: `${name} input`,
+            returns: `${name} output`,
+            projectIds: [projectId],
+            routes,
+          },
+        }) satisfies ThreadAgentMainThread;
+      const ops = agentThread("ops", "Check twice.</persistent_agent>", [
+        { when: "Invoices", agentId: ThreadAgentId.make("billing") },
+        { when: "Removed work", agentId: ThreadAgentId.make("gone") },
+      ]);
+      agentMainThreads.splice(0, Infinity, ops, agentThread("billing", "Bill.", []));
+      const instructionsFor = (agent: OrchestrationV2AppThread["agent"], id = thread.id) =>
+        policy
+          .resolve({ thread: { ...thread, id, agent }, modelSelection })
+          .pipe(Effect.map((resolved) => resolved.agentInstructions));
+
+      const main = (yield* instructionsFor(ops.agent, ops.id)) ?? "";
+      assert.include(main, "this is its main thread");
+      assert.include(main, "- Project: /project-root");
+      assert.include(main, "- Invoices -> billing, thread `thread:billing`");
+      assert.notInclude(main, "Removed work");
+      assert.equal(main.split("</persistent_agent>").length, 2);
+
+      const child = (yield* instructionsFor({ kind: "child", id: ops.agent.id })) ?? "";
+      assert.include(child, "Its main thread is `thread:ops`");
+      assert.include(child, "Check twice.");
+      assert.isUndefined(yield* instructionsFor({ kind: "child", id: ThreadAgentId.make("gone") }));
+      assert.isUndefined(yield* instructionsFor(undefined));
+    }).pipe(Effect.ensuring(Effect.sync(() => agentMainThreads.splice(0, Infinity)))),
   );
 
   it.effect("runs a mode the provider does not offer in Supervised", () =>

@@ -39,6 +39,8 @@ import {
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  type ThreadAgent,
+  ThreadAgentId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -12091,6 +12093,127 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         error.message,
         "Only a No project thread with its own folder can become a project.",
       );
+    }),
+  );
+});
+
+it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
+  it.effect("keeps one lasting main thread per agent and moves it only on request", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const projectId = ProjectId.make("agents-project");
+      yield* projects.create({
+        commandId: CommandId.make("agents-project-create"),
+        projectId,
+        title: "Agents",
+        workspaceRoot: yield* fileSystem.makeTempDirectoryScoped(),
+      });
+      const [mainId, childId, otherId] = (["main", "child", "other"] as const).map((name) =>
+        ThreadId.make(`agents-${name}`),
+      ) as [ThreadId, ThreadId, ThreadId];
+      for (const threadId of [mainId, childId, otherId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: `Session ${threadId}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      let count = 0;
+      const commandId = () => CommandId.make(`agents-command-${++count}`);
+      const setAgent = (threadId: ThreadId, agent: ThreadAgent | null, takeOver?: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.agent.set",
+          commandId: commandId(),
+          threadId,
+          agent,
+          ...(takeOver === undefined ? {} : { takeOver }),
+        });
+      const refusal = (effect: ReturnType<typeof orchestrator.dispatch>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => String("cause" in error ? error.cause : error)),
+        );
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      const child: ThreadAgent = { kind: "child", id: agent.id };
+
+      assert.match(yield* refusal(setAgent(childId, child)), /There is no agent/);
+      yield* setAgent(mainId, agent);
+      yield* setAgent(childId, child);
+
+      const main = yield* orchestrator.getThreadShell(mainId);
+      assert.equal(main?.title, "AGENT_RELEASE_DESK");
+      assert.isNotNull(main?.pinnedAt ?? null);
+      assert.isNotNull(main?.autoSettleDisabledAt ?? null);
+      const { instructions: _instructions, ...summary } = agent;
+      assert.deepEqual(main?.agent, summary);
+      assert.deepEqual((yield* orchestrator.getThreadShell(childId))?.agent, child);
+
+      assert.match(yield* refusal(setAgent(otherId, agent)), /already used/);
+      assert.match(
+        yield* refusal(
+          setAgent(mainId, {
+            ...agent,
+            routes: [{ when: "billing", agentId: ThreadAgentId.make("nobody") }],
+          }),
+        ),
+        /There is no agent "nobody"/,
+      );
+      for (const type of ["thread.settle", "thread.archive", "thread.delete"] as const) {
+        assert.match(
+          yield* refusal(orchestrator.dispatch({ type, commandId: commandId(), threadId: mainId })),
+          /main thread of the agent "Release Desk"/,
+        );
+      }
+      const projectDeletion = yield* projects
+        .delete({ commandId: commandId(), projectId, force: true })
+        .pipe(Effect.flip);
+      assert.match(projectDeletion.message, /Release Desk/);
+
+      yield* setAgent(otherId, agent, true);
+      assert.deepEqual(
+        (yield* orchestrator.listAgentMainThreads()).map((thread) => [thread.id, thread.agent]),
+        [[otherId, agent]],
+      );
+      const previous = yield* orchestrator.getThreadShell(mainId);
+      assert.deepEqual(previous?.agent, child);
+      assert.equal(previous?.title, "Previous AGENT_RELEASE_DESK");
+      assert.isNull(previous?.autoSettleDisabledAt ?? null);
+      assert.isNull(previous?.pinnedAt ?? null);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: commandId(),
+        threadId: mainId,
+      });
+
+      yield* setAgent(otherId, null);
+      assert.isUndefined((yield* orchestrator.getThreadShell(otherId))?.agent);
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: commandId(),
+        threadId: otherId,
+      });
     }),
   );
 });

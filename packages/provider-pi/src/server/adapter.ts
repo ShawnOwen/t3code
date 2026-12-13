@@ -689,6 +689,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
       let appliedSessionName: string | null = null;
+      let sentAgentInstructions: string | undefined;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
       // Failed get_entries leaves an untrustworthy turn boundary; re-sync the cursor on next capture.
@@ -2443,6 +2444,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (event["willRetry"] === true) turn.failure = null;
             turn.latestCompactionAfterTokens =
               nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
+            sentAgentInstructions = undefined;
             const summary = recordString(result, "summary");
             const beforeTokenCount = nonNegativeInteger(result, "tokensBefore");
             const afterTokenCount = nonNegativeInteger(result, "estimatedTokensAfter");
@@ -3085,6 +3087,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             appliedModel = null;
             appliedThinking = null;
             appliedSessionName = null;
+            sentAgentInstructions = undefined;
             baselineModel = null;
             baselineThinking = null;
             contextWindow = null;
@@ -3428,9 +3431,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
+            // Pi keeps its own history, so send these again only after they change or it compacts.
+            // A slash command must stay alone in its prompt; the next plain message carries them.
+            const { agentInstructions } = turnInput.runtimePolicy;
+            const sendAgentInstructions =
+              agentInstructions !== undefined &&
+              agentInstructions !== sentAgentInstructions &&
+              !turnInput.message.text.trimStart().startsWith("/");
             const payload =
               !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
+                ? yield* resolvePromptPayload(
+                    sendAgentInstructions
+                      ? `${turnInput.message.text}\n\n${agentInstructions}`
+                      : turnInput.message.text,
+                    turnInput.message.attachments,
+                  )
                 : null;
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
@@ -3523,6 +3538,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
                   });
+                  if (sendAgentInstructions) sentAgentInstructions = agentInstructions;
                 }
                 yield* emit({
                   type: "provider_turn.updated",
@@ -3968,6 +3984,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       appliedModel = null;
                       appliedThinking = null;
                       appliedSessionName = null;
+                      sentAgentInstructions = undefined;
                       lastKnownLeaf = leafId;
                       leafCursorStale = entriesData === undefined;
                       yield* updateProviderThread(state, {

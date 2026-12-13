@@ -6,6 +6,8 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  type ThreadAgent,
+  threadAgentIdFromName,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
@@ -197,6 +199,58 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       return { threadId: moved.id, projectId: moved.projectId, sequence: result.sequence };
     }),
+  ),
+  t3_agent: McpToolAccess.either(
+    (input) => input.action === "list",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { threads, scope } = yield* readCaller();
+        const mains = yield* threads.listAgentMainThreads().pipe(Effect.mapError(unavailable));
+        return {
+          agents: mains.flatMap(({ id: threadId, title, agent }) => {
+            const { kind: _kind, id: agentId, instructions, ...summary } = agent;
+            if (input.agentId !== undefined && input.agentId !== agentId) return [];
+            return [
+              {
+                agentId,
+                ...summary,
+                ...(input.agentId === undefined ? {} : { instructions }),
+                threadId,
+                link: McpInvocationContext.threadLinkFor(scope, threadId, title),
+              },
+            ];
+          }),
+        };
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input, check) =>
+      Effect.gen(function* () {
+        const { threads, projection } = yield* readThread(input.threadId);
+        const { thread } = projection;
+        let agent: ThreadAgent | null = null;
+        if (input.action === "assign") {
+          agent = { kind: "child", id: yield* required(input.agentId, "agentId") };
+        } else if (input.action === "save") {
+          const profile = yield* required(input.profile, "profile");
+          const id =
+            input.agentId ??
+            (thread.agent?.kind === "main" ? thread.agent.id : threadAgentIdFromName(profile.name));
+          // Empty when the name has no Latin letters or digits to build an ID from.
+          agent = { ...profile, kind: "main", id: yield* required(id || undefined, "agentId") };
+        }
+        yield* check;
+        yield* threads
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: yield* newCommandId(),
+            threadId: thread.id,
+            agent,
+            ...(input.takeOver === undefined ? {} : { takeOver: input.takeOver }),
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        return { threadId: thread.id, agentId: agent?.id ?? null };
+      }),
+    ),
   ),
   t3_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",

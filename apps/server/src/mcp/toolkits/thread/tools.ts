@@ -20,6 +20,8 @@ import {
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
+  ThreadAgentId,
+  ThreadAgentMain,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -181,6 +183,37 @@ const ThreadMoveTool = Tool.make("t3_thread_move", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true);
 
+const { kind: _kind, id: _id, ...agentProfileFields } = ThreadAgentMain.fields;
+const AgentTool = Tool.make("t3_agent", {
+  ...commandTool,
+  description:
+    "Find or manage persistent agents: each has one main thread that never ends, the address for its work. list: every agent; with `agentId`, that one and its instructions. Send work to an agent's `threadId` with `t3_thread_send`. Only when the user asks: save makes a thread (omit `threadId` for this one) an agent's main thread, or replaces its whole `profile`; `takeOver` moves existing `agentId` here. assign: make a thread a child of `agentId`. remove: end its agent role.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["list", "save", "assign", "remove"]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    agentId: Schema.optional(ThreadAgentId),
+    profile: Schema.optional(Schema.Struct(agentProfileFields)),
+    takeOver: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Union([
+    Schema.Struct({
+      agents: Schema.Array(
+        Schema.Struct({
+          agentId: ThreadAgentId,
+          ...agentProfileFields,
+          instructions: Schema.optional(agentProfileFields.instructions),
+          threadId: ThreadId,
+          link: Schema.String,
+        }),
+      ),
+    }),
+    Schema.Struct({ threadId: ThreadId, agentId: Schema.NullOr(ThreadAgentId) }),
+  ]),
+})
+  .annotate(Tool.Title, "Persistent agents")
+  .annotate(Tool.Destructive, true);
+
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
@@ -264,6 +297,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadMoveTool,
+  AgentTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

@@ -25,6 +25,7 @@ import {
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
+  type ThreadAgent,
   type ThreadId,
   type ThreadEnvMode,
   type UploadChatAttachment,
@@ -608,6 +609,24 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     enabled: input.enabled,
+  });
+});
+
+export interface SetThreadAgentInput extends ThreadCommandInput {
+  /** Null takes the thread out of its agent. */
+  readonly agent: ThreadAgent | null;
+  /** Moves an existing agent's main thread here. */
+  readonly takeOver?: boolean;
+}
+export const setThreadAgent = Effect.fn("EnvironmentCommands.setThreadAgent")(function* (
+  input: SetThreadAgentInput,
+) {
+  return yield* dispatch({
+    type: "thread.agent.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    agent: input.agent,
+    ...(input.takeOver === undefined ? {} : { takeOver: input.takeOver }),
   });
 });
 
