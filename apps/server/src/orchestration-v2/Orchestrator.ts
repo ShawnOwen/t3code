@@ -3661,7 +3661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect) => Effect.ignore(effect),
   );
 
-  const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
+  const readPendingSteers = Effect.fn("Orchestrator.readPendingSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) {
@@ -3670,11 +3670,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       turnItemStatuses: ["pending"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
-    const unread = turnItems.filter(
+    return turnItems.filter(
       (item) =>
         item.type === "user_message" &&
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
     );
+  });
+
+  const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
+    threadId: ThreadId,
+    runIds?: ReadonlyArray<RunId>,
+  ) {
+    const unread = yield* readPendingSteers(threadId, runIds);
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
       messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
@@ -7746,6 +7753,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (projection.thread.projectId !== admission.expectedProjectId) {
         return yield* submissionAdmissionError(command, "project_changed");
       }
+      if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+        return yield* submissionAdmissionError(command, "destination_busy");
+      }
       const outstanding = projection.runs.filter(
         (run) => run.status === "queued" || isActiveRun(run),
       );
@@ -7753,6 +7763,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         outstanding.length >= admission.maxOutstanding ||
         (outstanding.length > 0 && !outstanding.some(isActiveRun))
+      ) {
+        return yield* submissionAdmissionError(command, "destination_busy");
+      }
+      // The run-end reaction owns any unread steers. A conditional attempt can
+      // neither start that work as a side effect nor take its place in line.
+      const pending = yield* readPendingSteers(command.threadId).pipe(mapDispatchError(command));
+      if (
+        pending.some(
+          (item) => !outstanding.some((run) => run.id === item.runId && isActiveRun(run)),
+        )
       ) {
         return yield* submissionAdmissionError(command, "destination_busy");
       }
@@ -17204,6 +17224,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+          if (submissionRefusal !== undefined) {
+            // Another thread can commit the same key under its own lock. Only
+            // our exact durable refusal authorizes the caller to release a lease.
+            if (receipt.threadId !== commandThreadId(command)) {
+              return yield* new OrchestratorCommandIdConflictError({
+                commandId: command.commandId,
+                commandType: command.type,
+                receiptThreadId: receipt.threadId,
+                commandThreadId: commandThreadId(command),
+              });
+            }
+            if (
+              receipt.commandType !== command.type ||
+              receipt.status !== "rejected" ||
+              admissionRejectionFromDetail(receipt.error) !== submissionRefusal
+            ) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "The stored command receipt conflicts with this admission decision.",
+              });
+            }
+          }
           if (
             command.type === "queued-run.edit" &&
             receipt.status === "rejected" &&
