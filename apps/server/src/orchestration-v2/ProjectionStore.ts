@@ -6,6 +6,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
+import { isThreadAgentMain, type ThreadAgentMainThread } from "./ThreadAgents.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -87,6 +88,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  threadAgentSummary,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -587,6 +589,11 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** The main thread of every agent, with its full profile. */
+  readonly listAgentMainThreads: () => Effect.Effect<
+    ReadonlyArray<ThreadAgentMainThread>,
+    ProjectionStoreV2Error
+  >;
   readonly hasBoundSchedule: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
@@ -2065,6 +2072,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.agent ? { agent: threadAgentSummary(projection.thread.agent) } : {}),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2370,6 +2378,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.agent ? { agent: threadAgentSummary(input.state.thread.agent) } : {}),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
@@ -6907,6 +6916,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listAgentMainThreads = Effect.fn("ProjectionStore.listAgentMainThreads")(
+      function* () {
+        const rows = yield* sql<{ payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL
+            AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.agent.kind') END = 'main'
+          ORDER BY thread_id`;
+        const threads = yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
+        return threads.filter(isThreadAgentMain);
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    ) satisfies ProjectionStoreV2Shape["listAgentMainThreads"];
     const hasBoundSchedule: ProjectionStoreV2Shape["hasBoundSchedule"] = (threadId) =>
       sql`SELECT 1 FROM scheduled_tasks WHERE thread_id = ${threadId} LIMIT 1`.pipe(
         Effect.map((rows) => rows.length > 0),
@@ -10218,6 +10239,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      listAgentMainThreads: readOnReader(listAgentMainThreads),
       hasBoundSchedule: readOnReader(hasBoundSchedule),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

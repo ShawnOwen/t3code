@@ -142,6 +142,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         pinOrderKey: null,
         activeOrderKey: null,
         autoSettleDisabledAt: null,
+        // A fork of an agent's main thread works for the agent; it does not become a second main.
+        ...(inherited.agent ? { agent: { kind: "child", id: inherited.agent.id } } : {}),
         // A guest link belongs to the thread it was made for.
         guestShare: null,
         lastVisitedAt: null,

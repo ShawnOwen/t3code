@@ -17,6 +17,7 @@ export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
   threadView?: ReactNode;
+  agentFilter?: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -36,6 +37,7 @@ export function SidebarThreadHeader({
   hasProjects,
   projectScope,
   threadView,
+  agentFilter,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -100,6 +102,7 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
+        {agentFilter}
         {threadView}
         <SidebarHeaderIconButton
           label={gt("New thread")}

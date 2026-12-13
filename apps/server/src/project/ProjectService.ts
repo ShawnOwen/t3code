@@ -784,6 +784,13 @@ export const make = Effect.gen(function* () {
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
+    const agent = projectThreads.find((thread) => thread.agent?.kind === "main")?.agent;
+    if (agent?.kind === "main") {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `This project holds the main thread of the agent "${agent.name}". Move that thread to another project or remove the agent first.`,
+      });
+    }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,

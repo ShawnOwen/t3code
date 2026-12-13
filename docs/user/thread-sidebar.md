@@ -50,6 +50,26 @@ The thread keeps its link and history, including completed subagents that shared
 
 Finish or stop pending work and unbind scheduled tasks before moving an unarchived thread. Threads tied to a Git worktree, a branch pull request, a guest share, or another workspace-dependent relationship need their existing workspace. Threads already in a project must have no linked PRs to move.
 
+## Set up a persistent agent
+
+An agent is a role with one **main thread** that stays open as the address for its work. Use one for ongoing work that other threads send requests to.
+
+On web and desktop, open the agent menu in the thread header (or **Agent** in the thread's menu) and choose **Make this an agent…**. To start from an empty thread, choose **New agent…** from the robot button at the top of the sidebar. Fill in:
+
+- **Name**: The main thread is titled `AGENT_<NAME>`, so searching for "agent" finds every agent.
+- **Purpose**, **Accepts**, and **Returns**: What the agent does, the work it takes, and what it sends back.
+- **Instructions**: Sent to the model in the main thread and in every other thread of the agent, with any provider.
+- **Linked projects** and **Routes to other agents** (optional): Where it works, and which agent gets work it should pass on.
+
+Then you can:
+
+- **Assign threads**: Choose an agent from any thread's agent menu to put the thread under it, or **No agent** to take it out. Forks and subagents of an agent's thread join the agent.
+- **Filter**: The robot button shows **Agents only** (main threads), hides everything that belongs to an agent, or shows the threads of one agent. The choice is stored on this device and combines with the project filter.
+- **Move the agent**: In a thread under the agent, choose **Make this …'s main thread…**. The old main thread stays with the agent as an ordinary thread.
+- **Change or remove it**: Choose **Agent settings…** or **Remove agent** in the main thread. Removing it keeps every thread.
+
+A main thread cannot be settled, archived, or deleted, and neither can its project be removed, until you move or remove the agent. Agents work within one environment. Other agents find them and their main threads with the `t3_agent` tool, and send them work as a message to the main thread.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |

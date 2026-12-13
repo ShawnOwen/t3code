@@ -485,6 +485,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
+  readonly listAgentMainThreads: Orchestrator.OrchestratorV2["Service"]["listAgentMainThreads"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
@@ -1377,7 +1378,8 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.settleThread",
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
-    if (shell != null && shell.activeRunId !== null) {
+    // An agent's main thread never settles; dispatch now so the caller gets the reason.
+    if (shell != null && shell.activeRunId !== null && shell.agent?.kind !== "main") {
       yield* settleAfterRun({
         projectId: shell.projectId,
         threadId: shell.id,
@@ -2002,6 +2004,7 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    listAgentMainThreads: orchestrator.listAgentMainThreads,
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,

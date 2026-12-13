@@ -42,6 +42,7 @@ import {
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { m } from "../i18n/messages";
+import { threadAgentMains, type ThreadAgentMainShell } from "../threadAgents";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -171,6 +172,22 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
 /** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
 export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+}
+
+/** The main thread of every agent, by agent name. */
+let previousAgentMainThreads: ReadonlyArray<ThreadAgentMainShell> = [];
+const agentMainThreadsAtom = Atom.make((get) => {
+  const next = threadAgentMains(get(environmentThreadShells.quietThreadShellsAtom));
+  if (!arrayElementsEqual(previousAgentMainThreads, next)) previousAgentMainThreads = next;
+  return previousAgentMainThreads;
+}).pipe(Atom.withLabel("web-agent-main-threads"));
+
+export function useAgentMainThreads(): ReadonlyArray<ThreadAgentMainShell> {
+  return useAtomValue(agentMainThreadsAtom);
+}
+
+export function readAgentMainThreads(): ReadonlyArray<ThreadAgentMainShell> {
+  return appAtomRegistry.get(agentMainThreadsAtom);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
@@ -396,6 +413,13 @@ export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentI
 
 export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
+}
+
+export function readEnvironmentSupportsThreadAgents(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadAgents === true
+  );
 }
 
 export function readEnvironmentSupportsThreadProjectMove(environmentId: EnvironmentId): boolean {

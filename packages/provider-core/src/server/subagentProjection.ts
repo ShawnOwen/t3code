@@ -97,6 +97,7 @@ export function makeSubagentChildThread(input: {
     pinnedAt: null,
     pinOrderKey: null,
     autoSettleDisabledAt: null,
+    ...(inherited.agent ? { agent: { kind: "child", id: inherited.agent.id } } : {}),
     // A guest link belongs to the thread it was made for.
     guestShare: null,
     lastVisitedAt: null,

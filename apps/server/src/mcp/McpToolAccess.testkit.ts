@@ -76,6 +76,8 @@ export const idleThreadProjection = (
     hasActionableProposedPlan: _hasActionableProposedPlan,
     itemCount: _itemCount,
     visibleItemCount: _visibleItemCount,
+    // A shell has no instructions, so it cannot give the thread its agent.
+    agent: _agent,
     lastVisitedAt,
     ...thread
   } = shell;

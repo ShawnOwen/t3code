@@ -58,6 +58,7 @@ import {
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
+import { ThreadAgentBadge } from "./ThreadAgentBadge";
 import {
   memo,
   useRef,
@@ -1424,6 +1425,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {draftIndicator}
             {title}
+            <ThreadAgentBadge thread={thread} />
             {multiline ? titleLineIcons : null}
             {pinIndicator}
             {hostPressureIcon}
@@ -1790,6 +1792,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            <ThreadAgentBadge thread={thread} />
             {titleLineIcons}
           </div>
           {metaLine}
@@ -2005,6 +2008,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            <ThreadAgentBadge thread={thread} />
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}

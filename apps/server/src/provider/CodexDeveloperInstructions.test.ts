@@ -6,6 +6,7 @@ import { describe, it } from "vite-plus/test";
 import {
   buildCodexAdditionalContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+  codexContextEntries,
 } from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
@@ -28,6 +29,21 @@ describe("buildCodexAdditionalContext", () => {
         }
       },
     );
+  });
+});
+
+describe("codexContextEntries", () => {
+  it("keeps all of a long text, in order, within the per-entry cap", () => {
+    const text = `Intro\n${"Short line 🦊\n".repeat(400)}${"🦊".repeat(2_500)}\nEnd`;
+    const entries = codexContextEntries("t3_agent", text);
+    const keys = Object.keys(entries);
+
+    NodeAssert.ok(keys.length > 2);
+    NodeAssert.deepEqual(keys, keys.toSorted());
+    NodeAssert.equal(keys.map((key) => entries[key]!.value).join(""), text);
+    for (const { value } of Object.values(entries)) {
+      NodeAssert.ok(Buffer.byteLength(value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
+    }
   });
 });
 
