@@ -10473,6 +10473,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("never returns an admission decision for a key already owned by a project", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("guarded-project-conflict");
+      const { submit, send } = yield* guardedThread(threadId);
+      const command = submit("shared");
+      const project = {
+        commandId: command.commandId,
+        projectId: command.admission.expectedProjectId,
+        commandType: "project.create",
+        rejectedAt: yield* DateTime.now,
+        error: "project already exists",
+      };
+      const original = yield* eventSink.commitRejectedProjectCommand(project);
+      const mismatched = {
+        ...command,
+        admission: { ...command.admission, expectedModel: "stale" },
+      };
+      const assertConflict = (attempt: typeof command) =>
+        Effect.gen(function* () {
+          const conflict = yield* orchestrator.dispatch(attempt).pipe(Effect.flip);
+          assert.strictEqual(conflict._tag, "OrchestratorDispatchError");
+          assert.isUndefined(Orchestrator.submissionAdmissionRejectionReason(conflict));
+        });
+      yield* assertConflict(mismatched);
+      yield* assertConflict(command);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+      yield* send("earlier", "user", true);
+      // The same request now fails the capacity check before checking the model.
+      yield* assertConflict(mismatched);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+      assert.deepEqual(yield* eventSink.commitRejectedProjectCommand(project), original);
+    }),
+  );
+
   it.effect("never releases a lease when a different thread wins the request ID", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
