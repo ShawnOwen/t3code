@@ -31,6 +31,7 @@ import { useAgentMainThreads, useProjects, useQuietThreadProjection } from "../s
 import { environmentServerConfigsAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { agentNameFromTitle } from "../threadAgents";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { scheduledTaskDefaultModel } from "./settings/scheduledTasksSettings.logic";
 import { Button } from "./ui/button";
@@ -150,7 +151,9 @@ function ThreadAgentForm({
   const deleteThread = useOrchestrationCommand(threadEnvironment.delete, { reportFailure: false });
   const setAgent = useOrchestrationCommand(threadEnvironment.setAgent, { reportFailure: false });
 
-  const [name, setName] = useState(profile?.name ?? "");
+  const [name, setName] = useState(
+    () => profile?.name ?? agentNameFromTitle(thread?.title ?? "") ?? "",
+  );
   const [purpose, setPurpose] = useState(profile?.purpose ?? "");
   const [instructions, setInstructions] = useState(profile?.instructions ?? "");
   const [accepts, setAccepts] = useState(profile?.accepts ?? "");

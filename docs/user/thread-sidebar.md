@@ -174,7 +174,7 @@ An agent is a role with one **main thread** that stays open as the address for i
 
 On web and desktop, open the agent menu in the thread header (or **Agent** in the thread's menu) and choose **Make this an agent…**. To start from an empty thread, choose **New agent…** from the robot button at the top of the sidebar. Fill in:
 
-- **Name**: The main thread is titled `AGENT_<NAME>`, so searching for "agent" finds every agent.
+- **Name**: The main thread is titled `AGENT_<NAME>`, so searching for "agent" finds every agent. Search lists agents above other threads.
 - **Purpose**, **Accepts**, and **Returns**: What the agent does, the work it takes, and what it sends back.
 - **Instructions**: Sent to the model in the main thread and in every other thread of the agent, with any provider.
 - **Linked projects** and **Routes to other agents** (optional): Where it works, and which agent gets work it should pass on.
@@ -182,7 +182,8 @@ On web and desktop, open the agent menu in the thread header (or **Agent** in th
 Then you can:
 
 - **Assign threads**: Choose an agent from any thread's agent menu to put the thread under it, or **No agent** to take it out. Forks and subagents of an agent's thread join the agent.
-- **Filter**: The robot button shows **Agents only** (main threads), hides everything that belongs to an agent, or shows the threads of one agent. The choice is stored on this device and combines with the project filter.
+- **See your agents**: The robot button's **Agents only** lists each agent with its purpose; select its thread count to show its other threads. Below them, **Not set up** lists threads titled like an agent (`AGENT_…`) that have no agent yet. **Set up** opens the form with the name filled in.
+- **Filter**: The robot button also hides everything that belongs to an agent, or shows the threads of one agent. The choice is stored on this device and combines with the project filter.
 - **Move the agent**: In a thread under the agent, choose **Make this …'s main thread…**. The old main thread stays with the agent as an ordinary thread.
 - **Change or remove it**: Choose **Agent settings…** or **Remove agent** in the main thread. Removing it keeps every thread.
 

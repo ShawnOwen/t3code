@@ -156,7 +156,7 @@ function compactSidebarTimeLabel(timestamp: string, nowMs: number, resolve: Mess
 
 // Subscribes to the minute tick itself, so only the label re-renders each
 // minute. The minute is passed as the clock so it is the formatter's input.
-function RelativeTimeLabel(props: { timestamp: string | null }) {
+export function RelativeTimeLabel(props: { timestamp: string | null }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return props.timestamp === null
@@ -1789,8 +1789,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const agent = thread.agent?.kind === "main" ? thread.agent : null;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: agent?.name ?? thread.title,
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
@@ -1933,14 +1934,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                       : "text-foreground",
                 )}
               >
-                {thread.title}
+                {agent?.name ?? thread.title}
                 {isRegeneratingTitle ? (
                   <ActivityShimmerOverlay className="truncate">
                     {thread.title}
                   </ActivityShimmerOverlay>
                 ) : null}
               </span>
-              <ThreadAgentBadge thread={thread} />
+              {agent ? null : <ThreadAgentBadge thread={thread} />}
               <span id={`${props.resultId}-pr`} className="contents">
                 <ThreadSearchPullRequestNumber
                   thread={thread}
@@ -1961,6 +1962,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   query: props.searchMatchQuery ?? props.searchQuery,
                 }}
               />
+            ) : agent ? (
+              <span className="truncate text-xs text-sidebar-muted-foreground">
+                {agent.purpose}
+              </span>
             ) : null}
           </span>
         </TooltipTrigger>
