@@ -5,6 +5,7 @@ import {
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadSendIfAdmittedInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
@@ -87,6 +88,7 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
 });
 
 const isRuntimeMode = Schema.is(RuntimeMode);
+const isGuardedSend = Schema.is(OrchestratorMcpThreadSendIfAdmittedInput);
 
 const linkStorageFailure = (error: PeerLinkError) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
@@ -156,6 +158,19 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
   ) {
+    const guarded = toolName === "t3_thread_send_if_admitted";
+    if (
+      guarded &&
+      (!isGuardedSend(params) || params.admission.expectedEnvironmentId !== environmentId)
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The admission must name the selected linked environment.",
+      });
+    }
+    const namespace = guarded
+      ? yield* McpInvocationContext.admissionRequestNamespace(scope)
+      : scope.requestNamespace;
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
@@ -170,7 +185,7 @@ const make = Effect.gen(function* () {
       });
     }
     if (typeof args.clientRequestId === "string") {
-      args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
+      args.clientRequestId = yield* scopedRequestId(namespace, args.clientRequestId);
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
     const sender =

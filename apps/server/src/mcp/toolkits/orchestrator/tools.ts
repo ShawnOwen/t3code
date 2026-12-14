@@ -30,6 +30,8 @@ import {
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendIfAdmittedInput,
+  OrchestratorMcpThreadSendIfAdmittedResult,
   OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
@@ -294,6 +296,20 @@ const ThreadSendTool = Tool.make("t3_thread_send", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadSendIfAdmittedTool = Tool.make("t3_thread_send_if_admitted", {
+  description:
+    "Send a new turn only if the destination still matches the expected project, provider, model, and outstanding run limit.",
+  parameters: OrchestratorMcpThreadSendIfAdmittedInput,
+  success: OrchestratorMcpThreadSendIfAdmittedResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Send to a T3 thread if admitted")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadWaitTool = Tool.make("t3_thread_wait", {
   description:
     "Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
@@ -361,6 +377,9 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
+
+// Only external dispatchers hold admission leases. Agent callers keep the ordinary send tool.
+export const AdmissionToolkit = Toolkit.make(ThreadSendIfAdmittedTool);
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,

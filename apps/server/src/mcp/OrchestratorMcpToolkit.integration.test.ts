@@ -56,7 +56,10 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
-const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+const layerOrchestratorToolkit = Layer.merge(
+  McpHttpServer.layerOrchestratorToolkit,
+  McpHttpServer.layerAdmissionToolkit,
+).pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -450,6 +453,55 @@ describe("orchestrator MCP toolkit", () => {
             ),
           );
 
+        const dispatcherSession = (id: string): McpInvocationContext.McpInvocationScope => ({
+          ...invocation,
+          requestNamespace: `client:${id}`,
+          client: {
+            sessionId: id,
+            label: "t3-thread-cli",
+            access: "full-access",
+            admissionCli: true,
+          },
+          thread: undefined,
+        });
+        const dispatcher = dispatcherSession("queue-test");
+        const attempt = {
+          threadId: localChild(delegated.childThreadId),
+          message: queuedFollowupPrompt,
+          clientRequestId: "delegated-child-admission-refused",
+          admission: {
+            expectedProjectId: projectId,
+            expectedProviderInstanceId: codexInstanceId,
+            expectedModel: codexModel,
+            maxOutstanding: 1,
+          },
+        };
+        const guarded = "t3_thread_send_if_admitted";
+        expect(yield* invoke(guarded, attempt).pipe(Effect.flip)).toMatchObject({
+          _tag: "InvalidParams",
+        });
+        expect(
+          (yield* invoke(guarded, attempt, {
+            ...dispatcher,
+            client: { sessionId: "read", label: "read", access: "read-only" },
+          })).isError,
+        ).toBe(true);
+        const wrongEnvironment = yield* invoke(
+          guarded,
+          {
+            ...attempt,
+            admission: { ...attempt.admission, expectedEnvironmentId: "other-environment" },
+          },
+          dispatcher,
+        );
+        expect(wrongEnvironment.isError).toBe(true);
+        const refusedFollowup = yield* invoke(guarded, attempt, dispatcher);
+        expect(refusedFollowup.structuredContent).toEqual({
+          admitted: false,
+          threadId: localChild(delegated.childThreadId),
+          reason: "destination_busy",
+        });
+
         const queuedFollowupCall = yield* invoke("t3_thread_send", {
           threadId: localChild(delegated.childThreadId),
           message: queuedFollowupPrompt,
@@ -809,6 +861,49 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+
+        // A fresh CLI session must replay both outcomes, even once the child has room.
+        const reopened = dispatcherSession("reconnected");
+        const stillRefused = yield* invoke(guarded, attempt, reopened);
+        expect(stillRefused.structuredContent).toEqual(refusedFollowup.structuredContent);
+        const parentAttempt = {
+          ...attempt,
+          clientRequestId: "owner-cli-attempt",
+          threadId: parentThreadId,
+          message: "A single guarded queue entry",
+          admission: {
+            ...attempt.admission,
+            expectedEnvironmentId: invocation.environmentId,
+            maxOutstanding: 2,
+          },
+        };
+        const accepted = yield* invoke(guarded, parentAttempt, dispatcher);
+        expect(accepted.structuredContent).toMatchObject({
+          threadId: parentThreadId,
+          environmentId: invocation.environmentId,
+          delivery: "queued",
+        });
+        const replay = yield* invoke(guarded, parentAttempt, reopened);
+        expect(replay.structuredContent).toEqual(accepted.structuredContent);
+        const different = yield* invoke(
+          guarded,
+          { ...parentAttempt, message: "Not the same request" },
+          reopened,
+        );
+        expect(different.isError).toBe(true);
+        const otherClient = yield* invoke(guarded, parentAttempt, {
+          ...dispatcherSession("oauth"),
+          client: { sessionId: "oauth", label: "t3-thread-cli", access: "full-access" },
+        });
+        expect(otherClient.structuredContent).toMatchObject({
+          admitted: false,
+          reason: "destination_busy",
+        });
+        expect(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).messages.filter(
+            (message) => message.text === parentAttempt.message,
+          ),
+        ).toHaveLength(1);
       }).pipe(Effect.provide(layerTest));
     }),
   );

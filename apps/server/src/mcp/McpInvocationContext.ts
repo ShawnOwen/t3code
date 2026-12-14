@@ -38,6 +38,8 @@ export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** A signed owner CLI session for one guarded submission. No additional access. */
+  readonly admissionCli?: true;
   /**
    * Another T3 Code environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
@@ -177,6 +179,31 @@ export const threadLinkFor = (
     : hostedThreadLink(ref, hostedAppUrl);
 };
 
+// Each owner CLI process obtains and revokes its own session. Only the signed
+// admission CLI shares a retry namespace. OAuth clients and peer links keep
+// their session fences even when their display labels and request IDs match.
+export const admissionRequestNamespace = (scope: McpInvocationScope) => {
+  const client = scope.client;
+  if (
+    scope.thread !== undefined ||
+    client === undefined ||
+    client.senderThread !== undefined ||
+    client.access === "read-only"
+  ) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Guarded submissions require an external dispatcher with write access.",
+      }),
+    );
+  }
+  return Effect.succeed(
+    client.admissionCli && !client.linked && client.access === "full-access"
+      ? `owner-admission:${scope.environmentId}`
+      : scope.requestNamespace,
+  );
+};
+
 export class McpInvocationContext extends Context.Service<
   McpInvocationContext,
   McpInvocationScope
@@ -201,6 +228,13 @@ export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread !== undefined;
+};
+
+/** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
+export const hiddenFromThreads = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread === undefined;
 };
 
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
