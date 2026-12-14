@@ -13182,5 +13182,8 @@
   "8f83c59585aa89ba": "El destino ha cambiado. Vuelve a elegir un proyecto.",
   "3792540a9ba107e9": "El hilo conserva su historial. Los archivos permanecen en su ubicación actual. El siguiente turno inicia una nueva sesión del proveedor en el proyecto seleccionado.",
   "0f5f6453dfa0bde3": "Leer la última respuesta",
-  "c9bfce5d6b2b4a7f": "Pausar o reanudar"
+  "c9bfce5d6b2b4a7f": "Pausar o reanudar",
+  "336232ab88900440": "Volver a abrir el último hilo al iniciar",
+  "c9c45a75a5eb7696": "Vuelve a la última conversación que viste en este dispositivo.",
+  "a8033fbc87736cd4": "inicio restaurar reanudar sesión reiniciar volver a abrir"
 }

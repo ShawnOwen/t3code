@@ -4,10 +4,11 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { rememberThread } from "../startupThread";
 import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
@@ -146,6 +147,21 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  const router = useRouter();
+  const viewedKey =
+    !background &&
+    serverThreadRef &&
+    renderState === "ready" &&
+    !hiddenByTagFilter &&
+    !offShellBlocked &&
+    !draftThread
+      ? scopedThreadKey(serverThreadRef)
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist the visible conversation before a crash or quit, without saving drafts or modal routes
+  useEffect(() => {
+    if (viewedKey) rememberThread(router, viewedKey);
+  }, [router, viewedKey]);
+
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing

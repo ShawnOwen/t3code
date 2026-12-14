@@ -13195,5 +13195,8 @@
   "8f83c59585aa89ba": "The destination changed. Choose a project again.",
   "3792540a9ba107e9": "History stays with the thread. Files stay in place. The next turn starts a new provider session in the selected project.",
   "0f5f6453dfa0bde3": "Read latest reply",
-  "c9bfce5d6b2b4a7f": "Pause or resume"
+  "c9bfce5d6b2b4a7f": "Pause or resume",
+  "336232ab88900440": "Reopen last thread on startup",
+  "c9c45a75a5eb7696": "Return to the last conversation you viewed on this device.",
+  "a8033fbc87736cd4": "startup restore resume session restart reopen"
 }

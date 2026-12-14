@@ -1231,7 +1231,7 @@ export const BrowserExternalCdpSettings = Schema.Struct({
 });
 export type BrowserExternalCdpSettings = typeof BrowserExternalCdpSettings.Type;
 
-export const DEFAULT_BROWSER_EXTERNAL_CDP: BrowserExternalCdpSettings = {
+const DEFAULT_BROWSER_EXTERNAL_CDP: BrowserExternalCdpSettings = {
   enabled: false,
   endpoint: "registry:comet-cdp",
 };
