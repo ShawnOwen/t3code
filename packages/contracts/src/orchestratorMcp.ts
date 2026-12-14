@@ -40,6 +40,8 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
+  OrchestrationV2SubmissionAdmission,
+  OrchestrationV2SubmissionAdmissionRejectionReason,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
@@ -581,6 +583,32 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
+
+export const OrchestratorMcpThreadSendIfAdmittedInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: ThreadId,
+  message: OrchestratorMcpPrompt,
+  admission: OrchestrationV2SubmissionAdmission,
+  clientRequestId: OrchestratorMcpClientRequestId,
+});
+export type OrchestratorMcpThreadSendIfAdmittedInput =
+  typeof OrchestratorMcpThreadSendIfAdmittedInput.Type;
+
+export const OrchestratorMcpThreadSendIfAdmittedResult = Schema.Union([
+  Schema.Struct({
+    ...OrchestratorMcpThreadSendResult.fields,
+    delivery: Schema.Literals(["started", "queued"]),
+    environmentId: Schema.optional(EnvironmentId),
+  }),
+  Schema.Struct({
+    environmentId: Schema.optional(EnvironmentId),
+    admitted: Schema.Literal(false),
+    threadId: ThreadId,
+    reason: OrchestrationV2SubmissionAdmissionRejectionReason,
+  }),
+]);
+export type OrchestratorMcpThreadSendIfAdmittedResult =
+  typeof OrchestratorMcpThreadSendIfAdmittedResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

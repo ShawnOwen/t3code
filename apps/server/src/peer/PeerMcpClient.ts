@@ -9,6 +9,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -292,9 +293,13 @@ const make = Effect.gen(function* () {
               }),
         );
       }
+      // Dropping excess keys could turn a conflicting refusal and run receipt into either one.
+      const guarded = input.tool === "t3_thread_send_if_admitted";
       const success = Schema.fromJsonString(input.success);
-      return yield* Schema.decodeEffect(success)(text).pipe(
-        Effect.map(Result.succeed),
+      const value = yield* Schema.decodeEffect(
+        success,
+        guarded ? { onExcessProperty: "error" } : undefined,
+      )(text).pipe(
         Effect.mapError(
           () =>
             new OrchestratorMcpFailure({
@@ -304,6 +309,17 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      if (
+        guarded &&
+        body.result.structuredContent !== undefined &&
+        !Equal.equals(value, body.result.structuredContent)
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The linked environment returned conflicting submission receipts.",
+        });
+      }
+      return Result.succeed(value);
     },
     (effect, input) =>
       effect.pipe(
