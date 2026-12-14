@@ -1353,7 +1353,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     "all",
     Schema.String,
   );
-  const agentFilter = resolveThreadAgentFilter(storedAgentFilter, agentMains);
   const setAgentFilter = (filter: ThreadAgentFilter) => {
     // A selection can hold threads the next filter hides.
     clearSelection();
@@ -1363,6 +1362,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const agentEnvironmentIds = [...serverConfigs].flatMap(([environmentId, config]) =>
     config.environment.capabilities.threadAgents === true ? [environmentId] : [],
   );
+  // Without a server that has agents the filter menu is hidden, so a stored choice must not apply.
+  const agentFilter =
+    serverConfigs.size > 0 && agentEnvironmentIds.length === 0
+      ? "all"
+      : resolveThreadAgentFilter(storedAgentFilter, agentMains);
   // One agent's threads are listed from every age, not only those the Settled shelf has shown.
   const loadsOlderThreads = agentFilter.startsWith("agent:");
   const startNewAgent = () => {
@@ -2435,15 +2439,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return thread ? [thread] : [];
       });
       const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
+        (thread) => thread.settledOverride !== "settled" && thread.agent?.kind !== "main",
       );
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
-      const titleRegenerationThreads = selectedThreads.filter((thread) =>
-        serverConfigs.has(thread.environmentId),
+      const titleRegenerationThreads = selectedThreads.filter(
+        (thread) => serverConfigs.has(thread.environmentId) && thread.agent?.kind !== "main",
       );
       const regeneratableTitleThreads = titleRegenerationThreads.filter(
         (thread) => thread.titleRegeneration == null,
@@ -3902,7 +3906,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {(
                       loadsOlderThreads
                         ? unloadedSettledCount > 0
-                        : settledShelfExpanded && hiddenSettledCount > 0
+                        : settledShelfExpanded &&
+                          (hiddenSettledCount > 0 ||
+                            (agentFilter !== "all" && unloadedSettledCount > 0))
                     ) ? (
                       <li className="list-none">
                         <button
@@ -3923,7 +3929,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             ? gt("Loading")
                             : olderSettledShelf.failed
                               ? gt("Could not load older threads. Retry")
-                              : loadsOlderThreads
+                              : loadsOlderThreads || hiddenSettledCount === 0
                                 ? gt("Load more")
                                 : gt(
                                     "{count, plural, one {Show {count} more} other {Show {count} more}}",

@@ -16785,8 +16785,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* agentChanges.withPermits(1)(
         Effect.gen(function* () {
           const { agent } = command;
+          if (agent === null) {
+            const removed = (yield* listAgentMainThreads(command)).find(
+              (main) => main.id === command.threadId,
+            );
+            const childIds =
+              removed === undefined
+                ? []
+                : yield* projectionStore
+                    .listAgentChildThreadIds(removed.agent.id)
+                    .pipe(mapDispatchError(command));
+            // Before the main thread, so repeating a removal that failed part way finishes it.
+            for (const childId of childIds) {
+              yield* threadDispatch.withLock(
+                childId,
+                dispatchWithReceiptEffect({
+                  ...command,
+                  commandId: CommandId.make(`${command.commandId}:release:${childId}`),
+                  threadId: childId,
+                }),
+              );
+            }
+            return yield* dispatch;
+          }
           const previous =
-            agent?.kind === "main" && command.takeOver === true
+            agent.kind === "main" && command.takeOver === true
               ? (yield* listAgentMainThreads(command)).find((main) => main.agent.id === agent.id)
               : undefined;
           if (previous === undefined || previous.id === command.threadId) return yield* dispatch;

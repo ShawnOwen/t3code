@@ -55,13 +55,14 @@ export function planThreadAgentChange(input: {
   const holder = (id: string) => mains.find((main) => main.agent.id === id);
   const released = isThreadAgentMain(thread) ? { autoSettleDisabledAt: null } : {};
 
-  if (thread.deletedAt !== null || thread.archivedAt !== null) {
-    return { refused: "Only an unarchived thread can belong to an agent." };
-  }
+  // An archived thread can still leave, so it does not rejoin a later agent with the same ID.
   if (agent === null) {
     return {
       threads: current === null ? [] : [{ ...thread, ...released, agent: null, updatedAt: now }],
     };
+  }
+  if (thread.deletedAt !== null || thread.archivedAt !== null) {
+    return { refused: "Only an unarchived thread can belong to an agent." };
   }
   if (agent.kind === "child") {
     if (current?.kind === "main") {
@@ -134,16 +135,19 @@ const INSTRUCTIONS_TAG = "persistent_agent";
 const inBlock = (text: string) =>
   text.replaceAll(`</${INSTRUCTIONS_TAG}`, `<\\/${INSTRUCTIONS_TAG}`);
 
-/** What a provider is told when its thread belongs to an agent. */
+// Some providers keep the block in their history, where only a later one can end it.
+const LEFT_AGENT_INSTRUCTIONS = `<${INSTRUCTIONS_TAG}>\nThis thread no longer belongs to a persistent agent. Ignore every earlier <${INSTRUCTIONS_TAG}> block.\n</${INSTRUCTIONS_TAG}>`;
+
+/** What a provider is told when its thread belongs to an agent, or used to. */
 export function threadAgentInstructions(input: {
   readonly thread: Pick<OrchestrationV2AppThread, "id" | "agent">;
   readonly mains: ReadonlyArray<ThreadAgentMainThread>;
   readonly projects: ReadonlyArray<{ readonly title: string; readonly workspaceRoot: string }>;
 }): string | undefined {
-  const membership = input.thread.agent ?? null;
-  if (membership === null) return undefined;
-  const main = input.mains.find((candidate) => candidate.agent.id === membership.id);
-  if (main === undefined) return undefined;
+  const membership = input.thread.agent;
+  if (membership === undefined) return undefined;
+  const main = input.mains.find((candidate) => candidate.agent.id === membership?.id);
+  if (membership === null || main === undefined) return LEFT_AGENT_INSTRUCTIONS;
   const { agent } = main;
   const routes = agent.routes.flatMap((route) => {
     const target = input.mains.find((candidate) => candidate.agent.id === route.agentId);
@@ -153,6 +157,7 @@ export function threadAgentInstructions(input: {
   });
   return [
     `<${INSTRUCTIONS_TAG}>`,
+    `This replaces every earlier <${INSTRUCTIONS_TAG}> block.`,
     membership.kind === "main"
       ? `You are the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`), and this is its main thread: the one lasting address people and other threads send its work to. Keep its ongoing context here. When another thread sends you work, send the result back to that thread with \`t3_thread_send\` unless T3 already returns it.`
       : `This thread works for the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`). Its main thread is \`${main.id}\`: send it results and decisions it must keep with \`t3_thread_send\` unless T3 already returns them.`,

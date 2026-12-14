@@ -82,6 +82,7 @@ import {
   CheckpointScopeId,
   CheckpointId,
   EnvironmentId,
+  type ThreadAgentId,
   ThreadId,
   TurnItemId,
   NodeId,
@@ -578,6 +579,10 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ThreadAgentMainThread>,
     ProjectionStoreV2Error
   >;
+  /** Every undeleted thread under an agent besides its main thread, archived ones included. */
+  readonly listAgentChildThreadIds: (
+    agentId: ThreadAgentId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly hasBoundSchedule: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
@@ -6709,6 +6714,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     ) satisfies ProjectionStoreV2Shape["listAgentMainThreads"];
+    const listAgentChildThreadIds: ProjectionStoreV2Shape["listAgentChildThreadIds"] = (agentId) =>
+      sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.agent.kind') END = 'child'
+          AND json_extract(payload_json, '$.agent.id') = ${agentId}
+        ORDER BY thread_id`.pipe(
+        Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
     const hasBoundSchedule: ProjectionStoreV2Shape["hasBoundSchedule"] = (threadId) =>
       sql`SELECT 1 FROM scheduled_tasks WHERE thread_id = ${threadId} LIMIT 1`.pipe(
         Effect.map((rows) => rows.length > 0),
@@ -9815,6 +9830,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       listAgentMainThreads: readOnReader(listAgentMainThreads),
+      listAgentChildThreadIds: readOnReader(listAgentChildThreadIds),
       hasBoundSchedule: readOnReader(hasBoundSchedule),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

@@ -673,7 +673,8 @@ export function useThreadActions() {
       shouldDeleteWorktree = confirmationResult.value;
     }
 
-    if (thread.runtime !== null) {
+    // The server refuses to delete an agent's main thread, so leave its work running.
+    if (thread.runtime !== null && thread.agent?.kind !== "main") {
       await stopThreadSession({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },

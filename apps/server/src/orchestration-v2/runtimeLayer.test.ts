@@ -12528,8 +12528,17 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
         threadId: mainId,
       });
 
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: commandId(),
+        threadId: childId,
+      });
       yield* setAgent(otherId, null);
       assert.isUndefined((yield* orchestrator.getThreadShell(otherId))?.agent);
+      // A later agent with the same ID starts without the removed one's threads.
+      for (const threadId of [mainId, childId]) {
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.agent);
+      }
       assert.isEmpty(yield* orchestrator.listAgentMainThreads());
       yield* orchestrator.dispatch({
         type: "thread.delete",
