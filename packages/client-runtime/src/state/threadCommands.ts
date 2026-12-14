@@ -1,9 +1,4 @@
-import {
-  CommandId,
-  type ModelSelection,
-  type ThreadId,
-  threadAgentSummary,
-} from "@t3tools/contracts";
+import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -554,10 +549,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
-    })),
-    setAgent: optimistic.wrap(commands.setAgent, (thread, input) => ({
-      ...thread,
-      agent: input.agent === null ? null : threadAgentSummary(input.agent),
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,
