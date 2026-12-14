@@ -131,6 +131,15 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
+  // Only the guarded MCP endpoint can verify the receiving environment.
+  // Refuse before looking up guest content, claiming uploads or dispatching.
+  if (incoming.type === "message.dispatch" && incoming.admission !== undefined) {
+    return yield* new Orchestrator.OrchestratorCommandRejectedError({
+      commandId: incoming.commandId,
+      commandType: incoming.type,
+      cause: "A guarded submission requires the dedicated admission endpoint.",
+    });
+  }
   const command =
     incoming.type === "message.dispatch"
       ? yield* withGuestAttachments(incoming)

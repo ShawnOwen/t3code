@@ -68,6 +68,12 @@ interface Options {
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
+  /**
+   * An already running browser to attach to over CDP, or undefined to use T3's own. It is never
+   * launched from here: when it cannot be reached the built-in browser takes over.
+   */
+  readonly externalCdp?: () => Promise<string | undefined>;
+  readonly onExternalUnavailable?: (endpoint: string, cause: unknown) => void;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -141,6 +147,11 @@ export class ServerBrowserContexts {
   private closing: Promise<void> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingSharedContexts = 0;
+  /** Browsers reached over `externalCdp`; closing one only disconnects and drops T3's contexts. */
+  private readonly externalBrowsers = new WeakSet<Browser>();
+  private readonly ownContexts = new WeakSet<BrowserContext>();
+  /** The endpoint each attached browser was reached through, to notice the setting moving away. */
+  private readonly externalEndpoints = new WeakMap<Browser, string>();
 
   constructor(options: Options) {
     this.options = options;
@@ -180,9 +191,39 @@ export class ServerBrowserContexts {
     }
   }
 
+  private async externalEndpoint() {
+    try {
+      return await this.options.externalCdp?.();
+    } catch (cause) {
+      this.options.onExternalUnavailable?.("", cause);
+      return undefined;
+    }
+  }
+
+  private async attachExternal(endpoint: string) {
+    const { chromium } = loadPlaywright();
+    try {
+      const browser = await chromium.connectOverCDP(endpoint, { timeout: 5_000 });
+      this.externalBrowsers.add(browser);
+      this.externalEndpoints.set(browser, endpoint);
+      return browser;
+    } catch (cause) {
+      this.options.onExternalUnavailable?.(endpoint, cause);
+      return undefined;
+    }
+  }
+
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(async ({ executable, ...options }) => {
+      const launched = this.externalEndpoint().then(async (endpoint) => {
+        const external = endpoint === undefined ? undefined : await this.attachExternal(endpoint);
+        if (external) {
+          external.on("disconnected", () => {
+            if (this.browser === launched) this.browser = undefined;
+          });
+          return external;
+        }
+        const { executable, ...options } = await this.launchOptions();
         const { chromium } = loadPlaywright();
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
@@ -207,6 +248,7 @@ export class ServerBrowserContexts {
     const launched = this.sharedBrowser();
     try {
       const context = await (await launched).newContext(options);
+      this.ownContexts.add(context);
       context.on("close", () => this.retireWhenIdle(launched));
       return context;
     } finally {
@@ -226,7 +268,9 @@ export class ServerBrowserContexts {
   private async retire(launched: Promise<Browser>) {
     const browser = await launched.catch(() => undefined);
     if (!browser || this.browser !== launched || this.pendingSharedContexts > 0) return;
-    if (browser.contexts().length > 0) return;
+    // An attached browser always holds its user's own context, which is never T3's to wait on.
+    const external = this.externalBrowsers.has(browser);
+    if (browser.contexts().some((context) => !external || this.ownContexts.has(context))) return;
     // Cleared first, so a request during the close launches a fresh browser.
     this.browser = undefined;
     await browser.close().catch(constVoid);
@@ -259,9 +303,44 @@ export class ServerBrowserContexts {
     return pending;
   }
 
+  /**
+   * Disconnects an attached browser the setting no longer names, closing T3's contexts and so its
+   * tabs there. Called on every setting change and before tabs pick a browser, so switching the
+   * setting off revokes access at once instead of when the tabs go idle.
+   */
+  async refreshExternal() {
+    await this.dropStaleExternal(await this.externalEndpoint());
+  }
+
+  // An endpoint that no longer resolves counts as switched off.
+  private async dropStaleExternal(wanted: string | undefined) {
+    const launched = this.browser;
+    const browser = await launched?.catch(() => undefined);
+    if (!launched || !browser || !this.externalBrowsers.has(browser)) return;
+    if (wanted === this.externalEndpoints.get(browser)) return;
+    if (this.browser === launched) this.browser = undefined;
+    await browser.close().catch(constVoid);
+  }
+
+  /** Whether tabs now go to an external browser; attaches to it, falling back when unreachable. */
+  async usesExternalBrowser() {
+    if (this.closing || !this.options.externalCdp) return false;
+    const endpoint = await this.externalEndpoint();
+    await this.dropStaleExternal(endpoint);
+    if (!this.browser && endpoint === undefined) return false;
+    const browser = await this.sharedBrowser().catch(() => undefined);
+    return browser !== undefined && this.externalBrowsers.has(browser);
+  }
+
   private async createContext(profileId: string, isolationKey?: string) {
     const contextOptions = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
-    if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
+    // An attached browser keeps its own profiles to itself: each T3 profile gets a fresh context
+    // there, so T3 never opens, reads or closes the tabs and cookies the browser's user has.
+    if (
+      isolationKey !== undefined ||
+      profileId === INCOGNITO_BROWSER_PROFILE_ID ||
+      (await this.usesExternalBrowser())
+    ) {
       return this.sharedContext(contextOptions);
     }
     const directory = this.profileDirectory(profileId);

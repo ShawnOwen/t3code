@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { type OrchestrationV2ThreadProjection, ProviderInstanceId } from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
@@ -107,6 +107,23 @@ describe("thread workflows", () => {
     } as unknown as OrchestrationV2ThreadProjection;
 
     expect(threadSupportsProviderHandoff(projection)).toBe(true);
+    const switched = {
+      ...projection,
+      thread: {
+        ...projection.thread,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet",
+        },
+      },
+    };
+    expect(threadSupportsProviderHandoff(switched)).toBe(true);
+    expect(
+      threadSupportsProviderHandoff({
+        ...switched,
+        thread: { ...switched.thread, activeProviderThreadId: null },
+      }),
+    ).toBe(false);
     expect(
       threadSupportsProviderHandoff({
         ...projection,

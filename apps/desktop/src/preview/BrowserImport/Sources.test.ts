@@ -1027,3 +1027,24 @@ describe("Safari profiles", () => {
       ),
   );
 });
+
+describe("Comet", () => {
+  const comet = BROWSER_IMPORT_SOURCES.find((source) => source.id === "comet")!;
+
+  it.effect("reads Perplexity Comet's macOS profile with its Safe Storage key", () =>
+    run(
+      Effect.gen(function* () {
+        const context = yield* withSourceHome();
+        assert.deepEqual(comet.platforms, ["darwin"]);
+        assert.strictEqual(comet.engine, "chromium");
+        assert.strictEqual(comet.keychainService, "Comet Safe Storage");
+        assert.strictEqual(comet.keychainAccount, "Comet");
+        assert.strictEqual(
+          comet.userDataDirectory(context),
+          context.path.join(context.home, "Library", "Application Support", "Comet"),
+        );
+        assert.isUndefined(comet.userDataDirectory({ ...context, platform: "linux" }));
+      }),
+    ),
+  );
+});

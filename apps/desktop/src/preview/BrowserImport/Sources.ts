@@ -144,6 +144,14 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Arc",
     macSegments: ["Arc", "User Data"],
   }),
+  // Perplexity's Comet (bundle ai.perplexity.comet) keeps Chromium's layout and Safe Storage naming.
+  chromiumSource({
+    id: "comet",
+    name: "Comet",
+    keychainService: "Comet Safe Storage",
+    keychainAccount: "Comet",
+    macSegments: ["Comet"],
+  }),
   chromiumSource({
     id: "helium",
     name: "Helium",

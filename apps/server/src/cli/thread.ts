@@ -1,11 +1,16 @@
 import {
+  EnvironmentId,
   NonNegativeInt,
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendIfAdmittedResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -25,6 +30,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
@@ -219,6 +225,7 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       tool: string,
       args: Readonly<Record<string, unknown>>,
       schema: S,
+      parseOptions?: SchemaAST.ParseOptions,
     ): Effect.fn.Return<
       S["Type"],
       ThreadServerUnreachableError | ThreadToolFailedError | ThreadToolMissingError
@@ -238,9 +245,10 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       if (result.isError === true) {
         return yield* new ThreadToolFailedError({ tool, detail: toolFailureDetail(result) });
       }
-      return yield* Schema.decodeUnknownEffect(schema)(result.structuredContent).pipe(
-        Effect.mapError(() => unexpected(tool)),
-      );
+      return yield* Schema.decodeUnknownEffect(
+        schema,
+        parseOptions,
+      )(result.structuredContent).pipe(Effect.mapError(() => unexpected(tool)));
     }),
   };
 };
@@ -255,6 +263,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly admissionCli?: true;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -275,6 +284,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
+        ...(flags.admissionCli === true ? { admissionCli: true as const } : {}),
         client: { deviceType: "bot" },
       }),
       (session) =>
@@ -1111,6 +1121,90 @@ const threadSendCommand = Command.make("send", {
   ),
 );
 
+const threadSendIfAdmittedCommand = Command.make("send-if-admitted", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  message: messageArgument,
+  environmentId: Flag.String("environment-id").pipe(
+    Flag.withSchema(EnvironmentId),
+    Flag.withDescription("Route to this linked environment and require it to confirm the result."),
+    Flag.optional,
+  ),
+  expectedEnvironment: Flag.String("expected-environment").pipe(
+    Flag.withSchema(EnvironmentId),
+    Flag.withDescription("Require this environment ID without changing the destination."),
+    Flag.optional,
+  ),
+  expectedProject: Flag.String("expected-project").pipe(Flag.withSchema(ProjectId)),
+  expectedProvider: Flag.String("expected-provider").pipe(Flag.withSchema(ProviderInstanceId)),
+  expectedModel: Flag.String("expected-model").pipe(Flag.withSchema(TrimmedNonEmptyString)),
+  maxOutstanding: Flag.Int("max-outstanding").pipe(Flag.withSchema(PositiveInt)),
+  clientRequestId: Flag.String("client-request-id").pipe(
+    Flag.withSchema(OrchestratorMcpClientRequestId),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Send a new turn only when the destination still meets the admission conditions.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const environmentId = Option.getOrUndefined(flags.environmentId);
+      const expectedEnvironmentId =
+        Option.getOrUndefined(flags.expectedEnvironment) ?? environmentId;
+      if (environmentId !== undefined && environmentId !== expectedEnvironmentId) {
+        return yield* new ThreadUsageError({
+          detail: "--environment-id and --expected-environment must match when used together.",
+        });
+      }
+      const threadId = yield* decodeThreadId(flags.thread);
+      const message = yield* readMessageArgument(flags.message);
+      yield* withThreadTools(
+        { ...flags, admissionCli: true },
+        Effect.fn("cli.thread.sendIfAdmitted")(function* (tools) {
+          const sent = yield* tools.call(
+            "t3_thread_send_if_admitted",
+            {
+              ...(environmentId === undefined ? {} : { environmentId }),
+              threadId,
+              message,
+              clientRequestId: flags.clientRequestId,
+              admission: {
+                ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+                expectedProjectId: flags.expectedProject,
+                expectedProviderInstanceId: flags.expectedProvider,
+                expectedModel: flags.expectedModel,
+                maxOutstanding: flags.maxOutstanding,
+              },
+            },
+            OrchestratorMcpThreadSendIfAdmittedResult,
+            // Never strip run IDs from an ambiguous refusal or a refusal from a run receipt.
+            { onExcessProperty: "error" },
+          );
+          if (
+            sent.threadId !== threadId ||
+            sent.environmentId !== expectedEnvironmentId ||
+            (!("admitted" in sent) && sent.delivery !== "started" && sent.delivery !== "queued")
+          ) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_send_if_admitted",
+              detail:
+                "The server did not confirm the requested submission. Check delivery before retrying.",
+            });
+          }
+          if (flags.json) return yield* printJson(sent);
+          // A replay can return the run from an earlier submission, even after it finished.
+          yield* Console.log(
+            "admitted" in sent
+              ? `Submission refused (${sent.reason}).`
+              : `Run ${sent.runId} (${sent.status}).`,
+          );
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1181,6 +1275,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
+    threadSendIfAdmittedCommand,
     threadShowCommand,
   ]),
 );
