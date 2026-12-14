@@ -162,6 +162,20 @@ options.
 2 when the agent waits for an answer you give in the app. Add `--json` for a
 result that always includes the thread id.
 
+### Send only when a thread has room
+
+Use `send-if-admitted` when a script must check the destination and start a new turn in one operation. With a limit of one, a running or queued turn keeps the new message out.
+
+```sh
+t3 thread send-if-admitted --expected-environment "$environment" \
+  --expected-project "$project" --expected-provider "$provider" --expected-model "$model" \
+  --max-outstanding 1 --client-request-id "$attempt" "$id" - --json < request.txt
+```
+
+`--expected-environment` checks the local server. To target a linked server explicitly, use `--environment-id` instead. The link must have write access to that thread.
+
+Save a unique request ID before submitting. A refusal returns `admitted: false` and a reason. An acceptance returns the message and run IDs. If the response is lost, check the original destination before sending more work. Keep the same request ID, content, destination and link for the same attempt. A new ID starts a separate attempt.
+
 ## Remove an agent
 
 Approved agents appear under **Settings → Sharing & access** like other clients.

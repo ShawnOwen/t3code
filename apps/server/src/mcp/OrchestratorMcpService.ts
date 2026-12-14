@@ -9,6 +9,7 @@ import {
   TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type OrchestrationV2SubmissionAdmission,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -45,6 +46,8 @@ import {
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
+  type OrchestratorMcpThreadSendIfAdmittedInput,
+  type OrchestratorMcpThreadSendIfAdmittedResult,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
@@ -109,6 +112,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { submissionAdmissionRejectionReason } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -120,6 +124,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  admissionRequestNamespace,
   clientModeCeiling,
   type McpInvocationScope,
   type McpThreadInvocationScope,
@@ -225,6 +230,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
   ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
+  readonly sendToThreadIfAdmitted: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadSendIfAdmittedInput,
+  ) => Effect.Effect<OrchestratorMcpThreadSendIfAdmittedResult, OrchestratorMcpFailure>;
   readonly waitForThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadWaitInput,
@@ -2355,6 +2364,92 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  const sendThread = Effect.fn("OrchestratorMcpService.sendThread")(function* (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadSendInput,
+    admission?: OrchestrationV2SubmissionAdmission,
+  ): Effect.fn.Return<
+    | OrchestratorMcpThreadSendResult
+    | Extract<OrchestratorMcpThreadSendIfAdmittedResult, { admitted: false }>,
+    OrchestratorMcpFailure
+  > {
+    const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+    yield* assertLiveCallerForOtherThread(scope, parent, target);
+    yield* assertTargetWithinLimits(limits, target.thread);
+
+    const mode = admission === undefined ? (input.mode ?? "auto") : "queue";
+    const operation = admission === undefined ? "thread-send" : "thread-send-if-admitted";
+    const key = yield* requestKey(input.clientRequestId);
+    const messageId = stableOperationMessageId({
+      scope,
+      requestKey: key,
+      operation,
+    });
+    const result = yield* threadManagement
+      .sendToThread({
+        projectId: target.thread.projectId,
+        commandId: stableCommandId({
+          scope,
+          requestKey: key,
+          operation,
+        }),
+        threadId: input.threadId,
+        ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
+        // A linked environment's agent has no thread here; the link names it.
+        ...(parent === undefined && scope.client?.senderThread !== undefined
+          ? { linkedSender: scope.client.senderThread }
+          : {}),
+        messageId,
+        text: input.message,
+        attachments: [],
+        mode,
+        ...(admission === undefined ? {} : { admission }),
+        ...(input.freshContext ? { freshContext: true } : {}),
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(
+        Effect.catch((error) => {
+          const reason =
+            admission === undefined ? undefined : submissionAdmissionRejectionReason(error);
+          if (reason !== undefined) {
+            return Effect.succeed({ admitted: false as const, threadId: input.threadId, reason });
+          }
+          return Effect.fail(
+            isThreadManagementError(error)
+              ? threadManagementFailure(error)
+              : failure(
+                  "orchestration_error",
+                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                ),
+          );
+        }),
+      );
+    if ("admitted" in result) return result;
+    if (
+      admission !== undefined &&
+      (result.message.text !== input.message ||
+        target.thread.projectId !== admission.expectedProjectId ||
+        result.run.modelSelection.instanceId !== admission.expectedProviderInstanceId ||
+        result.run.modelSelection.model !== admission.expectedModel)
+    ) {
+      // A reused ID must never confirm a different handoff or release its existing claim.
+      return yield* failure(
+        "invalid_request",
+        "The saved receipt does not confirm this submission.",
+      );
+    }
+    return {
+      threadId: input.threadId,
+      link: threadLinkFor(scope, input.threadId, target.thread.title),
+      messageId,
+      runId: result.run.id,
+      ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
+      status: result.run.status,
+      delivery: result.delivery,
+    } satisfies OrchestratorMcpThreadSendResult;
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -3615,59 +3710,41 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* assertTargetWithinLimits(limits, target.thread);
-
-      const mode = input.mode ?? "auto";
-      const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
-      const result = yield* threadManagement
-        .sendToThread({
-          projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
-          threadId: input.threadId,
-          ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
-          // A linked environment's agent has no thread here; the link names it.
-          ...(parent === undefined && scope.client?.senderThread !== undefined
-            ? { linkedSender: scope.client.senderThread }
-            : {}),
-          messageId,
-          text: input.message,
-          attachments: [],
-          mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
-          createdBy: "agent",
-          creationSource: "mcp",
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
-          ),
+      const result = yield* sendThread(scope, input);
+      if ("admitted" in result) {
+        return yield* failure(
+          "orchestration_error",
+          "An unconditional send returned an admission decision.",
         );
-      return {
-        threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
-        messageId,
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
-        delivery: result.delivery,
-      } satisfies OrchestratorMcpThreadSendResult;
+      }
+      return result;
     }),
+    sendToThreadIfAdmitted: Effect.fn("OrchestratorMcpService.sendToThreadIfAdmitted")(
+      function* (scope, input) {
+        const requestNamespace = yield* admissionRequestNamespace(scope);
+        const expected = input.admission.expectedEnvironmentId;
+        if (
+          (scope.client?.linked && expected === undefined) ||
+          (expected !== undefined && expected !== scope.environmentId)
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "The selected environment does not match the admission.",
+          );
+        }
+        const result = yield* sendThread({ ...scope, requestNamespace }, input, input.admission);
+        const environment = expected === undefined ? {} : { environmentId: scope.environmentId };
+        if ("admitted" in result) return { ...result, ...environment };
+        const { delivery } = result;
+        if (delivery !== "started" && delivery !== "queued") {
+          return yield* failure(
+            "orchestration_error",
+            "Unexpected delivery for a guarded submission.",
+          );
+        }
+        return { ...result, ...environment, delivery };
+      },
+    ),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       const result = yield* threadManagement

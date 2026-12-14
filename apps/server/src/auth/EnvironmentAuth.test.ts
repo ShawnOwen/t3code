@@ -4,6 +4,7 @@ import {
   authScopeResponse,
   AuthAdministrativeClientScopes,
   connectDeviceVerificationCode,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -15,8 +16,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import * as McpOAuth from "./McpOAuth.ts";
 
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -527,6 +530,70 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           "ServerAuthInvalidCredentialError",
         );
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("marks only a short-lived local owner CLI session for guarded submissions", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const authenticator = yield* McpHttpServer.McpClientAuthenticator;
+        const issue = (options: Partial<Parameters<typeof auth.issueMcpClientSession>[0]>) =>
+          auth.issueMcpClientSession({
+            label: "t3-thread-cli",
+            access: "full-access",
+            peerLink: false,
+            client: { deviceType: "bot" },
+            ...options,
+          });
+        const issuedAt = (yield* DateTime.now).epochMilliseconds;
+        const owner = yield* issue({ admissionCli: true });
+        const ordinary = yield* issue({});
+        const verified = yield* sessions.verify(owner.token);
+        expect(verified.admissionCli).toBe(true);
+        expect(verified.scopes).toEqual((yield* sessions.verify(ordinary.token)).scopes);
+        expect(owner.expiresAt.epochMilliseconds).toBe(issuedAt + 5 * 60 * 1000);
+        expect(ordinary.expiresAt.epochMilliseconds).toBe(issuedAt + 30 * 24 * 60 * 60 * 1000);
+        const bearer = makeBearerRequest(owner.token);
+        const scope = yield* authenticator.authenticate(bearer);
+        expect(scope?.requestNamespace).toBe(`client:${owner.sessionId}`);
+        expect(scope?.client).toMatchObject({
+          admissionCli: true,
+          access: "full-access",
+          linked: false,
+        });
+        for (const other of [
+          ordinary,
+          yield* issue({ admissionCli: true, peerLink: true }),
+          yield* issue({ admissionCli: true, access: "auto" }),
+          yield* issue({ admissionCli: true, access: "read-only" }),
+        ]) {
+          expect((yield* sessions.verify(other.token)).admissionCli).toBeUndefined();
+          const otherScope = yield* authenticator.authenticate(makeBearerRequest(other.token));
+          expect(otherScope?.client?.label).toBe("t3-thread-cli");
+          expect(otherScope?.client).not.toHaveProperty("admissionCli");
+          expect(otherScope?.requestNamespace).toBe(`client:${other.sessionId}`);
+        }
+        expect((yield* auth.authenticateHttpRequest(bearer).pipe(Effect.flip))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        const revoked = yield* issue({ admissionCli: true });
+        expect(yield* auth.revokeSession(revoked.sessionId)).toBe(true);
+        expect(yield* authenticator.authenticate(makeBearerRequest(revoked.token))).toBeUndefined();
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* authenticator.authenticate(bearer)).toBeUndefined();
+        expect(yield* authenticator.authenticate(makeBearerRequest(ordinary.token))).toBeDefined();
+      }).pipe(
+        Effect.provide(
+          McpOAuth.layerMcpClientAuthenticator.pipe(
+            Layer.provide(
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-local")),
+              }),
+            ),
+            Layer.provideMerge(layerEnvironmentAuth()),
+          ),
+        ),
+      ),
     );
 
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
