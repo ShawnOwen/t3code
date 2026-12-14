@@ -95,6 +95,8 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { resolveExternalCdpEndpoint } from "./ExternalCdp.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -724,6 +726,20 @@ const make = Effect.gen(function* () {
   ]);
   const agentScope = yield* AgentScope;
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
+  const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
+  const serverEnv = yield* HostProcess.Environment;
+  // Unreadable settings leave the external browser off.
+  const externalCdpSetting = Option.match(serverSettings, {
+    onNone: () => async () => undefined,
+    onSome: (service) => () =>
+      runPromise(
+        service.getSettings.pipe(
+          Effect.map((settings) => settings.browserExternalCdp),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      ),
+  });
+  let lastExternalWarning = "";
 
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
@@ -768,6 +784,23 @@ const make = Effect.gen(function* () {
       for (const tab of tabs.values()) {
         if (tab.page.context() === context) dropTab(tab, true);
       }
+    },
+    externalCdp: async () => {
+      const setting = await externalCdpSetting();
+      return setting === undefined
+        ? undefined
+        : resolveExternalCdpEndpoint(setting, { env: serverEnv });
+    },
+    onExternalUnavailable: (endpoint, cause) => {
+      const warning = `${endpoint}:${String(cause)}`;
+      if (warning === lastExternalWarning) return;
+      lastExternalWarning = warning;
+      runFork(
+        Effect.logWarning("The external CDP browser is unavailable; using the built-in browser.", {
+          endpoint,
+          cause: String(cause),
+        }),
+      );
     },
   });
 
@@ -1238,8 +1271,9 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available && !snapshot.headless
+  const desktopRenders = async (snapshot: PreviewSessionSnapshot) =>
+    // Agent tabs on an external browser draw from its screencast instead of a desktop webview.
+    desktopChannel.available && !snapshot.headless && !(await contexts.usesExternalBrowser())
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };

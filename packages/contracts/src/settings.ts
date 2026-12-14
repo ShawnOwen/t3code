@@ -1214,6 +1214,28 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+/**
+ * `registry:<key>` names a port in the Equa port registry (`~/.config/equa/ports/registry.json`, or
+ * `T3_PORT_REGISTRY`); anything else is a loopback `http://`, `ws://` URL of a CDP endpoint.
+ */
+export const BrowserExternalCdpEndpoint = TrimmedString.check(
+  Schema.isMaxLength(2_048),
+  Schema.isPattern(/^(?:registry:[A-Za-z0-9._-]+|(?:https?|wss?):\/\/\S+)$/),
+);
+
+export const BrowserExternalCdpSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  endpoint: BrowserExternalCdpEndpoint.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("registry:comet-cdp")),
+  ),
+});
+export type BrowserExternalCdpSettings = typeof BrowserExternalCdpSettings.Type;
+
+export const DEFAULT_BROWSER_EXTERNAL_CDP: BrowserExternalCdpSettings = {
+  enabled: false,
+  endpoint: "registry:comet-cdp",
+};
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1449,6 +1471,14 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Opt-in: agent browser tabs attach to an already running Chromium browser (such as Perplexity
+   * Comet) over CDP instead of T3's own headless browser. T3 never launches that browser; when it is
+   * unreachable, tabs fall back to the built-in one.
+   */
+  browserExternalCdp: BrowserExternalCdpSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_EXTERNAL_CDP)),
+  ),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
@@ -1920,6 +1950,12 @@ export const ServerSettingsPatch = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
+  browserExternalCdp: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      endpoint: Schema.optionalKey(BrowserExternalCdpEndpoint),
+    }),
+  ),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
@@ -2082,7 +2118,12 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      // Pointing agent tabs at another browser hands them that browser's sessions.
+      key === "browserExternalCdp"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

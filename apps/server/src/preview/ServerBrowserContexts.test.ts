@@ -18,13 +18,16 @@ import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.
 const launches = vi.hoisted(() => ({
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
+  connect: vi.fn<BrowserType["connectOverCDP"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
 }));
 const launchChromium = chromium.launch.bind(chromium);
 const launchPersistentChromium = chromium.launchPersistentContext.bind(chromium);
+const connectChromium = chromium.connectOverCDP.bind(chromium);
 vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
 vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
+vi.spyOn(chromium, "connectOverCDP").mockImplementation(launches.connect);
 vi.mock("node:fs/promises", () => ({ mkdir: launches.mkdir, rm: launches.rm }));
 
 const makeContext = () => {
@@ -84,8 +87,104 @@ const withLauncher = () => {
 beforeEach(() => {
   launches.launch.mockReset();
   launches.persistent.mockReset();
+  launches.connect.mockReset();
+  // Tests that attach to a real desktop browser keep Playwright's own connection.
+  launches.connect.mockImplementation(connectChromium);
   launches.mkdir.mockClear();
   launches.rm.mockClear();
+});
+
+describe("ServerBrowserContexts with an external CDP browser", () => {
+  const withUserContext = () => {
+    const browser = makeBrowser();
+    // The attached browser's own profile, which T3 must never close or count as its own.
+    const user = makeContext();
+    browser.created.push(user);
+    // Playwright's close of an attached browser only drops the contexts it created.
+    browser.close = vi.fn(async () => {
+      for (const context of browser.created) if (context !== user) await context.close();
+    });
+    return { browser, user };
+  };
+
+  it("attaches to the running browser and keeps each T3 profile in a fresh context there", async () => {
+    vi.useFakeTimers();
+    try {
+      const { browser, user } = withUserContext();
+      launches.connect.mockResolvedValue(browser as unknown as Browser);
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        idleBrowserMs: 10,
+        externalCdp: async () => "http://127.0.0.1:9222",
+      });
+      expect(await pool.usesExternalBrowser()).toBe(true);
+      const work = await pool.contextFor("work");
+      expect(launches.connect).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:9222", {
+        timeout: 5_000,
+      });
+      expect(browser.newContext).toHaveBeenCalledOnce();
+      expect(launches.launch).not.toHaveBeenCalled();
+      expect(launches.persistent).not.toHaveBeenCalled();
+      expect(launches.mkdir).not.toHaveBeenCalled();
+      await work.close();
+      await vi.advanceTimersByTimeAsync(10);
+      // Only T3's contexts held it; the user's context stays open and the browser keeps running.
+      expect(browser.close).toHaveBeenCalledOnce();
+      expect(user.close).not.toHaveBeenCalled();
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to the built-in browser when the external one is unreachable", async () => {
+    const human = makeContext();
+    launches.connect.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:9222"));
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+    const onExternalUnavailable = vi.fn();
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      externalCdp: async () => "http://127.0.0.1:9222",
+      onExternalUnavailable,
+    });
+    expect(await pool.usesExternalBrowser()).toBe(false);
+    expect(await pool.contextFor("work")).toBe(human);
+    expect(onExternalUnavailable).toHaveBeenCalledWith(
+      "http://127.0.0.1:9222",
+      expect.objectContaining({ message: expect.stringContaining("ECONNREFUSED") }),
+    );
+    expect(launches.persistent).toHaveBeenCalledOnce();
+    await pool.close();
+  });
+
+  it("falls back when the endpoint cannot be resolved", async () => {
+    const human = makeContext();
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    const onExternalUnavailable = vi.fn();
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      externalCdp: async () => {
+        throw new Error("no registry");
+      },
+      onExternalUnavailable,
+    });
+    expect(await pool.contextFor("work")).toBe(human);
+    expect(launches.connect).not.toHaveBeenCalled();
+    expect(onExternalUnavailable).toHaveBeenCalled();
+    await pool.close();
+  });
+
+  it("launches nothing extra while the setting is off", async () => {
+    const human = makeContext();
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    const pool = new ServerBrowserContexts({ ...options(), externalCdp: async () => undefined });
+    expect(await pool.usesExternalBrowser()).toBe(false);
+    expect(await pool.contextFor("work")).toBe(human);
+    expect(launches.connect).not.toHaveBeenCalled();
+    expect(launches.launch).not.toHaveBeenCalled();
+    await pool.close();
+  });
 });
 
 describe("ServerBrowserContexts", () => {

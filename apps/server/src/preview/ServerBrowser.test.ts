@@ -66,6 +66,9 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       contexts.push(context);
       return context as unknown as BrowserContext;
     }
+    async usesExternalBrowser() {
+      return externalBrowserActive;
+    }
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
     }
@@ -407,6 +410,7 @@ let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
 let initialAuthChallenge: typeof basicChallenge | null = null;
 let desktopRendersNext = false;
+let externalBrowserActive = false;
 let desktopPageUrl = "about:blank";
 let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
 let desktopConnectionStarted: PromiseWithResolvers<void> | null = null;
@@ -597,6 +601,7 @@ const openDesktopViewer = Effect.gen(function* () {
 });
 
 beforeEach(() => {
+  externalBrowserActive = false;
   contexts.length = 0;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
@@ -981,6 +986,26 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
 
       expect(headlessOf(tabId)).toBe(true);
       expect(headlessOf(desktopTab.tabId)).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an external CDP browser takes tabs the desktop would otherwise draw", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      externalBrowserActive = true;
+      desktopRendersNext = true;
+      const tab = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+
+      expect(sessions.find((session) => session.tabId === tab.tabId)?.headless).toBe(true);
+      expect(desktopConnections).toHaveLength(0);
     }),
   ).pipe(Effect.provide(layer)),
 );
