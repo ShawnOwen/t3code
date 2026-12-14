@@ -150,7 +150,7 @@ export const layerFromProjectStore: Layer.Layer<
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     const resolveAgentInstructions = Effect.fn("RuntimePolicyV2.resolveAgentInstructions")(
       function* (thread: OrchestrationV2AppThread) {
-        if (!thread.agent) return undefined;
+        if (!thread.agent) return threadAgentInstructions({ thread, mains: [], projects: [] });
         const agentId = thread.agent.id;
         const mains = yield* projections.listAgentMainThreads();
         const main = mains.find((candidate) => candidate.agent.id === agentId);

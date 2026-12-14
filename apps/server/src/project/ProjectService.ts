@@ -732,6 +732,9 @@ export const make = Effect.gen(function* () {
     if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
       return;
     }
+    if (projection.thread.agent?.kind === "main") {
+      return yield* Effect.fail("The thread became the main thread of an agent.");
+    }
     const command = {
       type: "thread.delete" as const,
       commandId: CommandId.make(`${input.commandId}:delete-thread:${threadId}`),

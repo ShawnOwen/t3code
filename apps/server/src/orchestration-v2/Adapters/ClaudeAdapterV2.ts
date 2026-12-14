@@ -5780,6 +5780,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly agentInstructions: string | undefined;
   selection: CompiledClaudeModelSelection;
   readonly program: string | undefined;
   readonly startedWithApiModelId: string;
@@ -14150,14 +14151,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const queryPolicyKey = claudeEffectiveQueryPolicyKey(
-            queryPolicy,
-            mcpOverrides,
-            turnInput.runtimePolicy.workspace,
-            turnInput.runtimePolicy.agentInstructions,
-          );
+          const queryPolicyKeyFor = (agentInstructions: string | undefined) =>
+            claudeEffectiveQueryPolicyKey(
+              queryPolicy,
+              mcpOverrides,
+              turnInput.runtimePolicy.workspace,
+              agentInstructions,
+            );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          // Agents, routes and linked projects can change from any thread, so that alone must not
+          // refuse this message: a process with background work gets the new text once it ends.
+          const keepsAgentInstructions =
+            existing !== null &&
+            existing.nativeThreadId === nativeThreadId &&
+            existing.agentInstructions !== turnInput.runtimePolicy.agentInstructions &&
+            (yield* liveProcessRunsBackgroundWork(existing));
+          const queryPolicyKey = queryPolicyKeyFor(
+            keepsAgentInstructions
+              ? existing.agentInstructions
+              : turnInput.runtimePolicy.agentInstructions,
+          );
           // Continuations drain existing output without prompting; retain the live process regardless of selection.
           if (
             existing !== null &&
@@ -14441,6 +14455,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey,
+            agentInstructions: turnInput.runtimePolicy.agentInstructions,
             selection: compiledSelection,
             program,
             startedWithApiModelId: compiledSelection.apiModelId,

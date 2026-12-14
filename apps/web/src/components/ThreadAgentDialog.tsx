@@ -140,9 +140,12 @@ function ThreadAgentForm({
   const gt = useGT();
   const formId = useId();
   const router = useRouter();
+  // A linked project stays listed once archived, so it can be taken off the agent.
   const projects = useProjects().filter(
     (project) =>
-      project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
+      project.environmentId === environmentId &&
+      !project.isScratch &&
+      (project.archivedAt == null || profile?.projectIds.includes(project.id) === true),
   );
   const otherAgents = useAgentMainThreads().filter(
     (main) => main.environmentId === environmentId && main.agent.id !== profile?.id,
@@ -160,8 +163,12 @@ function ThreadAgentForm({
   const [returns, setReturns] = useState(profile?.returns ?? "");
   const [homeProjectId, setHomeProjectId] = useState<ProjectId | null>(thread?.projectId ?? null);
   const [projectIds, setProjectIds] = useState<ReadonlyArray<ProjectId>>(
-    profile?.projectIds ??
-      projects.filter((project) => project.id === thread?.projectId).map((project) => project.id),
+    // The server refuses deleted projects, which have no row to untick.
+    projects
+      .filter(
+        (project) => profile?.projectIds.includes(project.id) ?? project.id === thread?.projectId,
+      )
+      .map((project) => project.id),
   );
   const [routes, setRoutes] = useState<ReadonlyArray<RouteDraft>>(
     (profile?.routes ?? []).map((route) => ({ ...route, key: randomUUID() })),

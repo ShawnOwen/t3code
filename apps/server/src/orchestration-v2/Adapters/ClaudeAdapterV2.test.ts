@@ -24577,6 +24577,61 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("applies changed agent instructions once background work has ended", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (messages) => Queue.shutdown(messages),
+        freshQueueOnReopen: true,
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, agentInstructions: string) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-agent-instructions:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, agentInstructions },
+        });
+      const settle = Effect.gen(function* () {
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+      });
+      yield* harness.runtime.startTurn(turn(1, "Route invoices to Billing."));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* settle;
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      yield* harness.runtime.startTurn(turn(2, "Route invoices to Finance."));
+      yield* settle;
+      assert.lengthOf(harness.processQueues, 1);
+
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [],
+          uuid: "00000000-0000-4000-8000-000000000521",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.runtime.startTurn(turn(3, "Route invoices to Finance."));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.include(JSON.stringify(harness.getOpenedOptions()?.systemPrompt), "Finance");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("refuses a thinking change that would kill a running background subagent", () =>
     Effect.gen(function* () {
       const changes = yield* makeChangeSignal;

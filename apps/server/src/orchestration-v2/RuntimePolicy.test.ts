@@ -241,7 +241,9 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       const child = (yield* instructionsFor({ kind: "child", id: ops.agent.id })) ?? "";
       assert.include(child, "Its main thread is `thread:ops`");
       assert.include(child, "Check twice.");
-      assert.isUndefined(yield* instructionsFor({ kind: "child", id: ThreadAgentId.make("gone") }));
+      const left = (yield* instructionsFor(null)) ?? "";
+      assert.include(left, "no longer belongs to a persistent agent");
+      assert.equal(yield* instructionsFor({ kind: "child", id: ThreadAgentId.make("gone") }), left);
       assert.isUndefined(yield* instructionsFor(undefined));
     }).pipe(Effect.ensuring(Effect.sync(() => agentMainThreads.splice(0, Infinity)))),
   );
