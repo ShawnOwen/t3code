@@ -231,6 +231,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readShellSnapshot: unused,
     getThreadTitles: unused,
     getThreadLinkMetadata: unused,
+    listAgentMainThreads: unused,
     ensureLegacyTranscript: unused,
     dispatch: unused,
     searchThread: () => Effect.die("unused"),
@@ -720,7 +721,7 @@ describe("AgentAwarenessRelay", () => {
           type: "thread.settled",
           threadId: THREAD_ID,
           occurredAt: now,
-          payload: settled,
+          payload: { ...settled, agent: null },
         });
         yield* Queue.take(pulls);
         yield* relay.drain;
