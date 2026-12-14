@@ -3874,6 +3874,16 @@ const make = Effect.gen(function* () {
 
   // Subscribe before forking: a forked stream subscribes only once it runs, so a tab opened
   // right after startup would publish its `opened` event to no one and never load.
+  // Switching the external browser off, or to another endpoint, disconnects T3's tabs from it now.
+  if (Option.isSome(serverSettings)) {
+    const settingChanges = yield* serverSettings.value.subscribeChanges;
+    yield* settingChanges.pipe(
+      Stream.map((settings) => JSON.stringify(settings.browserExternalCdp)),
+      Stream.changes,
+      Stream.runForEach(() => Effect.promise(() => contexts.refreshExternal())),
+      Effect.forkScoped,
+    );
+  }
   const managerEvents = yield* manager.subscribeEvents;
   yield* Stream.fromSubscription(managerEvents).pipe(
     Stream.runForEach(mirrorManagerEvent),

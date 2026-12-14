@@ -69,6 +69,7 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
     async usesExternalBrowser() {
       return externalBrowserActive;
     }
+    async refreshExternal() {}
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
     }

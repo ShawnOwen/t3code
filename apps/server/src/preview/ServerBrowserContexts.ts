@@ -150,6 +150,8 @@ export class ServerBrowserContexts {
   /** Browsers reached over `externalCdp`; closing one only disconnects and drops T3's contexts. */
   private readonly externalBrowsers = new WeakSet<Browser>();
   private readonly ownContexts = new WeakSet<BrowserContext>();
+  /** The endpoint each attached browser was reached through, to notice the setting moving away. */
+  private readonly externalEndpoints = new WeakMap<Browser, string>();
 
   constructor(options: Options) {
     this.options = options;
@@ -203,6 +205,7 @@ export class ServerBrowserContexts {
     try {
       const browser = await chromium.connectOverCDP(endpoint, { timeout: 5_000 });
       this.externalBrowsers.add(browser);
+      this.externalEndpoints.set(browser, endpoint);
       return browser;
     } catch (cause) {
       this.options.onExternalUnavailable?.(endpoint, cause);
@@ -300,10 +303,31 @@ export class ServerBrowserContexts {
     return pending;
   }
 
+  /**
+   * Disconnects an attached browser the setting no longer names, closing T3's contexts and so its
+   * tabs there. Called on every setting change and before tabs pick a browser, so switching the
+   * setting off revokes access at once instead of when the tabs go idle.
+   */
+  async refreshExternal() {
+    await this.dropStaleExternal(await this.externalEndpoint());
+  }
+
+  // An endpoint that no longer resolves counts as switched off.
+  private async dropStaleExternal(wanted: string | undefined) {
+    const launched = this.browser;
+    const browser = await launched?.catch(() => undefined);
+    if (!launched || !browser || !this.externalBrowsers.has(browser)) return;
+    if (wanted === this.externalEndpoints.get(browser)) return;
+    if (this.browser === launched) this.browser = undefined;
+    await browser.close().catch(constVoid);
+  }
+
   /** Whether tabs now go to an external browser; attaches to it, falling back when unreachable. */
   async usesExternalBrowser() {
     if (this.closing || !this.options.externalCdp) return false;
-    if (!this.browser && (await this.externalEndpoint()) === undefined) return false;
+    const endpoint = await this.externalEndpoint();
+    await this.dropStaleExternal(endpoint);
+    if (!this.browser && endpoint === undefined) return false;
     const browser = await this.sharedBrowser().catch(() => undefined);
     return browser !== undefined && this.externalBrowsers.has(browser);
   }

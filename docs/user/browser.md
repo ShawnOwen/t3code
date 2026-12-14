@@ -41,5 +41,6 @@ Agent tabs can run in a Chromium browser you already have open, such as Perplexi
 - **Endpoint**: `registry:<key>` looks the port up in the port registry at `~/.config/equa/ports/registry.json` (or the file `T3_PORT_REGISTRY` names), so no port is written into settings. A loopback URL such as `http://127.0.0.1:<port>` also works. Only loopback addresses are accepted, and registry entries marked `reserved-never-listen` are refused.
 - **Attach only**: T3 Code connects to a browser that is already running with remote debugging on. It never launches, restarts, or closes that browser.
 - **Your tabs stay yours**: Each T3 browser profile gets a fresh, separate context in the external browser. T3 never opens, reads, or closes your existing tabs or cookies, and disconnects when its tabs are idle.
-- **Fallback**: If the endpoint can't be resolved or reached, agent tabs use the built-in browser and the server logs a warning. The browser is chosen when T3 next attaches, which is after its tabs sit idle for a few minutes or after a restart.
+- **Fallback**: If the endpoint can't be resolved or reached, agent tabs use the built-in browser and the server logs a warning.
+- **Switching off**: Turning the setting off, or changing the endpoint, disconnects at once and closes T3's tabs in the external browser. Switching it on applies to the next tab T3 opens once the built-in browser has gone idle.
 - **Display**: While attached, agent tabs show the external browser's page in the T3 panel through the server's screencast instead of the desktop webview.

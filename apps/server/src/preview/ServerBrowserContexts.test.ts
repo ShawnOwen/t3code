@@ -137,6 +137,46 @@ describe("ServerBrowserContexts with an external CDP browser", () => {
     }
   });
 
+  it("disconnects at once when the setting is switched off, closing T3's tabs there", async () => {
+    const { browser, user } = withUserContext();
+    launches.connect.mockResolvedValue(browser as unknown as Browser);
+    const human = makeContext();
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    let endpoint: string | undefined = "http://127.0.0.1:9222";
+    const closed = vi.fn();
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      externalCdp: async () => endpoint,
+      onContextClose: closed,
+    });
+    const work = await pool.contextFor("work");
+    endpoint = undefined;
+    await pool.refreshExternal();
+    expect(browser.close).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledWith(work);
+    expect(user.close).not.toHaveBeenCalled();
+    // The next tab no longer reaches the external browser.
+    expect(await pool.contextFor("work")).toBe(human);
+    expect(launches.connect).toHaveBeenCalledOnce();
+    await pool.close();
+  });
+
+  it("reattaches when the endpoint changes", async () => {
+    const first = withUserContext();
+    const second = withUserContext();
+    launches.connect
+      .mockResolvedValueOnce(first.browser as unknown as Browser)
+      .mockResolvedValueOnce(second.browser as unknown as Browser);
+    let endpoint = "http://127.0.0.1:9222";
+    const pool = new ServerBrowserContexts({ ...options(), externalCdp: async () => endpoint });
+    await pool.contextFor("work");
+    endpoint = "http://127.0.0.1:9333";
+    expect(await pool.usesExternalBrowser()).toBe(true);
+    expect(first.browser.close).toHaveBeenCalledOnce();
+    expect(launches.connect).toHaveBeenLastCalledWith("http://127.0.0.1:9333", { timeout: 5_000 });
+    await pool.close();
+  });
+
   it("falls back to the built-in browser when the external one is unreachable", async () => {
     const human = makeContext();
     launches.connect.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:9222"));
