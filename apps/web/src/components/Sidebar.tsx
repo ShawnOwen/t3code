@@ -2591,6 +2591,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const settlingThreads = selectedThreads.filter(
         (thread) => thread.settledOverride !== "settled" && thread.agent?.kind !== "main",
       );
+      // The server refuses to delete an agent's main thread. Leave those out of the count.
+      const deletableThreads = selectedThreads.filter((thread) => thread.agent?.kind !== "main");
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
@@ -2678,9 +2680,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             {
               id: "delete",
-              label: gt("Delete ({count})", { count }),
+              label: gt("Delete ({count})", { count: deletableThreads.length }),
               destructive: true,
-              disabled: !canOperateThreads(selectedThreads),
+              disabled: deletableThreads.length === 0 || !canOperateThreads(deletableThreads),
             },
           ],
           position,
@@ -2700,8 +2702,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
-      if (clicked.value === "settle" && actionTargets.length === 0) return;
+              : clicked.value === "delete"
+                ? deletableThreads
+                : selectedThreads;
+      if ((clicked.value === "settle" || clicked.value === "delete") && actionTargets.length === 0)
+        return;
       if (
         clicked.value !== "mark-unread" &&
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value))
@@ -2792,12 +2797,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (clicked.value !== "delete") return;
+      const threadsToDelete = deletableThreads.flatMap((thread) => {
+        const current = threadByKeyRef.current.get(threadShellKey(thread));
+        return current && current.agent?.kind !== "main" ? [current] : [];
+      });
+      if (threadsToDelete.length === 0) return;
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
             [
               gt("{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}", {
-                count,
+                count: threadsToDelete.length,
               }),
               gt("This permanently clears conversation history for these threads."),
             ].join("\n"),
@@ -2806,20 +2816,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
       }
-      if (
-        !checkThreadOperations(
-          threadKeys.flatMap((threadKey) => {
-            const thread = threadByKeyRef.current.get(threadKey);
-            return thread ? [thread] : [];
-          }),
-        )
-      )
-        return;
+      if (!checkThreadOperations(threadsToDelete)) return;
       const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
-        entries: threadKeys.map((threadKey) => ({ threadKey })),
+        entries: threadsToDelete.map((thread) => ({ threadKey: threadShellKey(thread) })),
         delete: async ({ threadKey }, deletedThreadKeys) => {
           const thread = threadByKeyRef.current.get(threadKey);
-          if (!thread) return null;
+          if (!thread || thread.agent?.kind === "main") return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
           });
