@@ -225,6 +225,7 @@ import {
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
+  sidebarThreadSupportsSettlement,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -2350,7 +2351,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             activeSection: draggedFromSection,
             activePinned: source.pinnedAt != null,
             activeSettled: source.settledOverride === "settled",
-            supportsSettlement: serverConfigs.has(source.environmentId),
+            supportsSettlement: sidebarThreadSupportsSettlement({
+              serverConfigured: serverConfigs.has(source.environmentId),
+              agentKind: source.agent?.kind,
+            }),
             target,
             pinnedOrder: pinnedKeys,
             pinnedKeysById,
@@ -2384,7 +2388,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       activePinned: activeThread.pinnedAt != null,
       activeSettled: activeThread.settledOverride === "settled",
-      supportsSettlement: serverConfigs.has(activeThread.environmentId),
+      supportsSettlement: sidebarThreadSupportsSettlement({
+        serverConfigured: serverConfigs.has(activeThread.environmentId),
+        agentKind: activeThread.agent?.kind,
+      }),
       target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
@@ -3922,9 +3929,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ? "unsettle"
                                 : "settle"
                           }
-                          settlementSupported={
-                            serverConfigs.has(thread.environmentId) && thread.agent?.kind !== "main"
-                          }
+                          settlementSupported={sidebarThreadSupportsSettlement({
+                            serverConfigured: serverConfigs.has(thread.environmentId),
+                            agentKind: thread.agent?.kind,
+                          })}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}

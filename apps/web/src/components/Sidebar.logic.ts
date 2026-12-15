@@ -373,6 +373,14 @@ export function resolveSidebarReorderableThreadKeys(input: {
   return { draggableThreadKeys, activeReorderableThreadKeys };
 }
 
+/** A main thread stays open, so it cannot be dropped onto Settled or dragged out of it. */
+export function sidebarThreadSupportsSettlement(input: {
+  readonly serverConfigured: boolean;
+  readonly agentKind?: string | null | undefined;
+}): boolean {
+  return input.serverConfigured && input.agentKind !== "main";
+}
+
 export function planSidebarThreadDrop(input: {
   readonly activeKey: string;
   readonly activeSection: SidebarSection;
