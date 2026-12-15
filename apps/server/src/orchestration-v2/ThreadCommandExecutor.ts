@@ -19,6 +19,10 @@ export class ThreadCommandExecutor extends Context.Service<
 export const make = Effect.gen(function* () {
   const deletion = yield* Semaphore.make(1);
   return ThreadCommandExecutor.of({
+    // Not reentrant. One order: a fork parent before its side chats and the
+    // native children it moves, a subagent's parent before that child, and an
+    // agent's current main before the other thread. Take the deletion lock
+    // before any thread lock; a project delete then locks one thread.
     ...(yield* KeyedLock.make<ThreadId>()),
     withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
       effect: Effect.Effect<A, E, R>,

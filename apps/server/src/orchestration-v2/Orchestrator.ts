@@ -17693,23 +17693,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? (yield* listAgentMainThreads(command)).find((main) => main.agent.id === agent.id)
                 : undefined;
             if (previous === undefined || previous.id === command.threadId) return yield* dispatch;
-            // Locks go from parent to child everywhere else, so keep that order for this pair.
-            let ancestorId = previous.lineage.parentThreadId;
-            const seen = new Set<ThreadId>();
-            while (
-              ancestorId !== null &&
-              ancestorId !== command.threadId &&
-              !seen.has(ancestorId)
-            ) {
-              seen.add(ancestorId);
-              ancestorId = (yield* findThread(ancestorId))?.lineage.parentThreadId ?? null;
-            }
-            return yield* ancestorId === command.threadId
-              ? threadDispatch.withLock(
-                  command.threadId,
-                  threadDispatch.withLock(previous.id, dispatchWithReceiptEffect(command)),
-                )
-              : threadDispatch.withLock(previous.id, dispatch);
+            // Current main, then the thread that replaces it. A fork of that
+            // thread retries in the same order, even when it is an ancestor.
+            return yield* threadDispatch.withLock(previous.id, dispatch);
           }),
         ),
       );
