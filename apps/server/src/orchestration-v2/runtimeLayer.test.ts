@@ -1489,6 +1489,137 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       assert.isEmpty(yield* orchestrator.listAgentMainThreads());
     }),
   );
+
+  it.effect("force-deleting a project refuses an agent change until every thread is gone", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const projectId = ProjectId.make("agent-delete-cascade");
+      const olderId = ThreadId.make("agent-delete-cascade-older");
+      const newerId = ThreadId.make("agent-delete-cascade-newer");
+      yield* projects.create({
+        commandId: CommandId.make("agent-delete-cascade-project"),
+        projectId,
+        title: "Agent delete cascade",
+        workspaceRoot: "/work/agent-delete-cascade",
+      });
+      for (const threadId of [olderId, newerId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: `Session ${threadId}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      const deleteStarted = yield* Deferred.make<void>();
+      const releaseDelete = yield* Deferred.make<void>();
+      const agentSetQueued = yield* Deferred.make<void>();
+      const commitCommand = eventSink.commitCommand;
+      const withDeletionLock = executor.withDeletionLock;
+      let pausedDelete = false;
+      let deletionRequests = 0;
+      const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((input) =>
+        input.commandType === "thread.delete" && !pausedDelete
+          ? Effect.sync(() => {
+              pausedDelete = true;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(deleteStarted, undefined)),
+              Effect.andThen(Deferred.await(releaseDelete)),
+              Effect.andThen(commitCommand(input)),
+            )
+          : commitCommand(input),
+      );
+      const observeDeletion: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withDeletionLock"] =
+        (effect) => {
+          deletionRequests += 1;
+          return deletionRequests === 2
+            ? Deferred.succeed(agentSetQueued, undefined).pipe(
+                Effect.andThen(withDeletionLock(effect)),
+              )
+            : withDeletionLock(effect);
+        };
+      const deletionSpy = vi
+        .spyOn(executor, "withDeletionLock")
+        .mockImplementation(observeDeletion);
+      const outcome = yield* Effect.gen(function* () {
+        const deleteFiber = yield* projects
+          .delete({
+            commandId: CommandId.make("agent-delete-cascade-delete"),
+            projectId,
+            force: true,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(deleteStarted),
+          Fiber.join(deleteFiber).pipe(
+            Effect.andThen(Effect.die("Project deletion finished before its first thread delete.")),
+          ),
+        );
+        const agentFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-delete-cascade-set"),
+            threadId: olderId,
+            agent,
+          })
+          .pipe(
+            Effect.match({
+              onFailure: () => "refused" as const,
+              onSuccess: () => "accepted" as const,
+            }),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        yield* Effect.raceFirst(
+          Deferred.await(agentSetQueued),
+          Fiber.join(agentFiber).pipe(
+            Effect.andThen(
+              Effect.die("The agent change ran before the project cascade released its lock."),
+            ),
+          ),
+        );
+        yield* Deferred.succeed(releaseDelete, undefined);
+        const deletedProject = yield* Fiber.join(deleteFiber);
+        const agentSet = yield* Fiber.join(agentFiber);
+        return { deletedProject, agentSet };
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            commitSpy.mockRestore();
+            deletionSpy.mockRestore();
+          }),
+        ),
+      );
+      assert.isNotNull(outcome.deletedProject.deletedAt);
+      assert.equal(outcome.agentSet, "refused");
+      for (const threadId of [olderId, newerId]) {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNotNull(projection.thread.deletedAt);
+        assert.notEqual(projection.thread.agent?.kind, "main");
+      }
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+    }),
+  );
 });
 
 const layerSharedApplicationDataPlaneTest = Layer.mergeAll(

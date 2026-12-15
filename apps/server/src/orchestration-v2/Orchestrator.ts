@@ -17649,66 +17649,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     if (command.type === "thread.agent.set") {
-      // One change at a time, so an agent ID never gets two main threads.
+      // One change at a time, so an agent ID never gets two main threads. The deletion
+      // lock is taken before any thread lock, the same order a project cascade uses, so
+      // a force delete cannot stop after some of its threads are already gone.
       return yield* agentChanges.withPermits(1)(
-        Effect.gen(function* () {
-          const { agent } = command;
-          if (agent === null) {
-            const removed = (yield* listAgentMainThreads(command)).find(
-              (main) => main.id === command.threadId,
-            );
-            if (removed === undefined) return yield* dispatch;
-            // Hold the main before reading its children, and through their release.
-            // A fork writes a new child only while holding this lock, so the snapshot
-            // cannot miss one. Children still go before the main, so a removal that
-            // failed part way can be repeated.
-            return yield* threadDispatch.withLock(
-              removed.id,
-              Effect.gen(function* () {
-                const current = yield* findThread(removed.id);
-                const childIds =
-                  current?.agent?.kind === "main" && current.agent.id === removed.agent.id
-                    ? yield* projectionStore
-                        .listAgentChildThreadIds(removed.agent.id)
-                        .pipe(mapDispatchError(command))
-                    : [];
-                for (const childId of childIds) {
-                  yield* threadDispatch.withLock(
-                    childId,
-                    dispatchWithReceiptEffect({
-                      ...command,
-                      commandId: CommandId.make(`${command.commandId}:release:${childId}`),
-                      threadId: childId,
-                    }),
-                  );
-                }
-                return yield* dispatchWithReceiptEffect(command);
-              }),
-            );
-          }
-          const previous =
-            agent.kind === "main" && command.takeOver === true
-              ? (yield* listAgentMainThreads(command)).find((main) => main.agent.id === agent.id)
-              : undefined;
-          if (previous === undefined || previous.id === command.threadId) return yield* dispatch;
-          // Locks go from parent to child everywhere else, so keep that order for this pair.
-          let ancestorId = previous.lineage.parentThreadId;
-          const seen = new Set<ThreadId>();
-          while (
-            ancestorId !== null &&
-            ancestorId !== command.threadId &&
-            !seen.has(ancestorId)
-          ) {
-            seen.add(ancestorId);
-            ancestorId = (yield* findThread(ancestorId))?.lineage.parentThreadId ?? null;
-          }
-          return yield* ancestorId === command.threadId
-            ? threadDispatch.withLock(
-                command.threadId,
-                threadDispatch.withLock(previous.id, dispatchWithReceiptEffect(command)),
-              )
-            : threadDispatch.withLock(previous.id, dispatch);
-        }),
+        threadDispatch.withDeletionLock(
+          Effect.gen(function* () {
+            const { agent } = command;
+            if (agent === null) {
+              const removed = (yield* listAgentMainThreads(command)).find(
+                (main) => main.id === command.threadId,
+              );
+              if (removed === undefined) return yield* dispatch;
+              // Hold the main before reading its children, and through their release.
+              // A fork writes a new child only while holding this lock, so the snapshot
+              // cannot miss one. Children still go before the main, so a removal that
+              // failed part way can be repeated.
+              return yield* threadDispatch.withLock(
+                removed.id,
+                Effect.gen(function* () {
+                  const current = yield* findThread(removed.id);
+                  const childIds =
+                    current?.agent?.kind === "main" && current.agent.id === removed.agent.id
+                      ? yield* projectionStore
+                          .listAgentChildThreadIds(removed.agent.id)
+                          .pipe(mapDispatchError(command))
+                      : [];
+                  for (const childId of childIds) {
+                    yield* threadDispatch.withLock(
+                      childId,
+                      dispatchWithReceiptEffect({
+                        ...command,
+                        commandId: CommandId.make(`${command.commandId}:release:${childId}`),
+                        threadId: childId,
+                      }),
+                    );
+                  }
+                  return yield* dispatchWithReceiptEffect(command);
+                }),
+              );
+            }
+            const previous =
+              agent.kind === "main" && command.takeOver === true
+                ? (yield* listAgentMainThreads(command)).find((main) => main.agent.id === agent.id)
+                : undefined;
+            if (previous === undefined || previous.id === command.threadId) return yield* dispatch;
+            // Locks go from parent to child everywhere else, so keep that order for this pair.
+            let ancestorId = previous.lineage.parentThreadId;
+            const seen = new Set<ThreadId>();
+            while (
+              ancestorId !== null &&
+              ancestorId !== command.threadId &&
+              !seen.has(ancestorId)
+            ) {
+              seen.add(ancestorId);
+              ancestorId = (yield* findThread(ancestorId))?.lineage.parentThreadId ?? null;
+            }
+            return yield* ancestorId === command.threadId
+              ? threadDispatch.withLock(
+                  command.threadId,
+                  threadDispatch.withLock(previous.id, dispatchWithReceiptEffect(command)),
+                )
+              : threadDispatch.withLock(previous.id, dispatch);
+          }),
+        ),
       );
     }
     // Taken before the lineage read, so a message whose read yields keeps its

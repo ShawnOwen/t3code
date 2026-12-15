@@ -773,40 +773,48 @@ export const make = Effect.gen(function* () {
     input: ProjectDeleteInput,
   ) {
     const { projectId } = input;
-    const snapshot = yield* threadProjections
-      .getShellSnapshot({ projectId })
-      .pipe(
-        Effect.mapError(
-          (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
-        ),
-      );
-    // Newest first: a source deleted while its fork lives keeps the pages that fork shows.
-    const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
-      (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
-    );
-    if (projectThreads.length > 0 && input.force !== true) {
-      return yield* new ProjectNotEmptyError({ projectId });
-    }
-    const agent = projectThreads.find((thread) => thread.agent?.kind === "main")?.agent;
-    if (agent?.kind === "main") {
-      return yield* new ProjectInvalidError({
-        projectId,
-        detail: `This project holds the main thread of the agent "${agent.name}". Move that thread to another project or remove the agent first.`,
-      });
-    }
-    // Delete children durably before the project so a failed cascade can be retried.
-    yield* Effect.forEach(
-      projectThreads,
-      (thread) =>
-        threadCommands
-          .withDeletionLock(threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)))
+    // One deletion lock covers the check and every thread. thread.agent.set takes the
+    // same lock before it can make a remaining thread a main, so a refusal cannot follow
+    // siblings that are already gone. The lock is not reentrant, so each thread takes
+    // only its own thread lock inside it.
+    yield* threadCommands.withDeletionLock(
+      Effect.gen(function* () {
+        const snapshot = yield* threadProjections
+          .getShellSnapshot({ projectId })
           .pipe(
             Effect.mapError(
-              (cause) =>
-                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+              (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
             ),
-          ),
-      { concurrency: 1, discard: true },
+          );
+        // Newest first: a source deleted while its fork lives keeps the pages that fork shows.
+        const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
+          (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
+        );
+        if (projectThreads.length > 0 && input.force !== true) {
+          return yield* new ProjectNotEmptyError({ projectId });
+        }
+        const agent = projectThreads.find((thread) => thread.agent?.kind === "main")?.agent;
+        if (agent?.kind === "main") {
+          return yield* new ProjectInvalidError({
+            projectId,
+            detail: `This project holds the main thread of the agent "${agent.name}". Move that thread to another project or remove the agent first.`,
+          });
+        }
+        // Delete children durably before the project so a failed cascade can be retried.
+        yield* Effect.forEach(
+          projectThreads,
+          (thread) =>
+            threadCommands
+              .withLock(thread.id, deleteChildThread(input, thread.id))
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+                ),
+              ),
+          { concurrency: 1, discard: true },
+        );
+      }),
     );
   });
 
