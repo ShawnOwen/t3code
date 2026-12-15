@@ -78,6 +78,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
   type ProviderThreadId,
+  type ThreadAgentId,
   type ProviderDriverKind,
   RunId,
   RUN_STOPPED_BY_USER_REASON,
@@ -6686,9 +6687,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
+    // Re-read under the main's lock, which was taken before this write. A removal that
+    // already cleared the agent must not leave this fork as its child.
+    const membership = sourceProjection.thread.agent;
+    const agentStillHeld =
+      membership == null ||
+      (yield* projectionStore.listAgentMainThreads().pipe(mapDispatchError(command))).some(
+        (main) => main.agent.id === membership.id,
+      );
+    const forkSource = agentStillHeld
+      ? sourceProjection
+      : {
+          ...sourceProjection,
+          thread: { ...sourceProjection.thread, agent: null },
+        };
     const { targetThread, transfer } = yield* threadForkService
       .plan({
-        sourceProjection,
+        sourceProjection: forkSource,
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
@@ -17513,6 +17528,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const agentChanges = yield* Semaphore.make(1);
 
+  // Removal holds the main from its child snapshot through the main's own clear. A fork of
+  // a child takes that same lock first, then its source. The source lock alone is not enough:
+  // the child is not the main. Retry when the main moves while this waits; do not lock the
+  // thread this effect already holds.
+  const withCurrentAgentMainLock = Effect.fn("orchestrationV2.dispatch.withCurrentAgentMainLock")(
+    function* <A, E, R>(
+      command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+      agentId: ThreadAgentId,
+      heldThreadId: ThreadId,
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      for (;;) {
+        const mains = yield* projectionStore.listAgentMainThreads().pipe(mapDispatchError(command));
+        const main = mains.find((entry) => entry.agent.id === agentId);
+        if (main === undefined || main.id === heldThreadId) return yield* effect;
+        const mainId = main.id;
+        const locked = yield* threadDispatch.withLock(
+          mainId,
+          Effect.gen(function* () {
+            const current = yield* projectionStore
+              .listAgentMainThreads()
+              .pipe(mapDispatchError(command));
+            if (current.find((entry) => entry.agent.id === agentId)?.id !== mainId) {
+              return { retry: true as const };
+            }
+            return { retry: false as const, value: yield* effect };
+          }),
+        );
+        if (!locked.retry) return locked.value;
+      }
+    },
+  );
+
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -17554,9 +17602,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source === null ||
         target !== null ||
         (command.sideChat === true && source.lineage.sideChat === true);
-      return yield* skipsSourceLock
+      const sourceLocked = skipsSourceLock
         ? dispatch
         : threadDispatch.withLock(command.sourceThreadId, dispatch);
+      // A child fork has to wait on the main before it can write membership. Forking the
+      // main already holds that lock as the source lock.
+      if (source?.agent?.kind !== "child") return yield* sourceLocked;
+      return yield* withCurrentAgentMainLock(
+        command,
+        source.agent.id,
+        command.sourceThreadId,
+        sourceLocked,
+      );
     }
     if (
       command.type === "thread.delete" ||
@@ -17600,24 +17657,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const removed = (yield* listAgentMainThreads(command)).find(
               (main) => main.id === command.threadId,
             );
-            const childIds =
-              removed === undefined
-                ? []
-                : yield* projectionStore
-                    .listAgentChildThreadIds(removed.agent.id)
-                    .pipe(mapDispatchError(command));
-            // Before the main thread, so repeating a removal that failed part way finishes it.
-            for (const childId of childIds) {
-              yield* threadDispatch.withLock(
-                childId,
-                dispatchWithReceiptEffect({
-                  ...command,
-                  commandId: CommandId.make(`${command.commandId}:release:${childId}`),
-                  threadId: childId,
-                }),
-              );
-            }
-            return yield* dispatch;
+            if (removed === undefined) return yield* dispatch;
+            // Hold the main before reading its children, and through their release.
+            // A fork writes a new child only while holding this lock, so the snapshot
+            // cannot miss one. Children still go before the main, so a removal that
+            // failed part way can be repeated.
+            return yield* threadDispatch.withLock(
+              removed.id,
+              Effect.gen(function* () {
+                const current = yield* findThread(removed.id);
+                const childIds =
+                  current?.agent?.kind === "main" && current.agent.id === removed.agent.id
+                    ? yield* projectionStore
+                        .listAgentChildThreadIds(removed.agent.id)
+                        .pipe(mapDispatchError(command))
+                    : [];
+                for (const childId of childIds) {
+                  yield* threadDispatch.withLock(
+                    childId,
+                    dispatchWithReceiptEffect({
+                      ...command,
+                      commandId: CommandId.make(`${command.commandId}:release:${childId}`),
+                      threadId: childId,
+                    }),
+                  );
+                }
+                return yield* dispatchWithReceiptEffect(command);
+              }),
+            );
           }
           const previous =
             agent.kind === "main" && command.takeOver === true
@@ -17627,7 +17694,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Locks go from parent to child everywhere else, so keep that order for this pair.
           let ancestorId = previous.lineage.parentThreadId;
           const seen = new Set<ThreadId>();
-          while (ancestorId !== null && ancestorId !== command.threadId && !seen.has(ancestorId)) {
+          while (
+            ancestorId !== null &&
+            ancestorId !== command.threadId &&
+            !seen.has(ancestorId)
+          ) {
             seen.add(ancestorId);
             ancestorId = (yield* findThread(ancestorId))?.lineage.parentThreadId ?? null;
           }
