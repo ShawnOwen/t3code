@@ -1490,6 +1490,171 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect(
+    "a fork that starts before its source joins an agent does not outlive that agent's removal",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const projectId = ProjectId.make("agent-removal-race");
+        yield* projects.create({
+          commandId: CommandId.make("agent-removal-race-project"),
+          projectId,
+          title: "Agent removal race",
+          workspaceRoot: "/work/agent-removal-race",
+        });
+        const mainId = ThreadId.make("agent-removal-race-main");
+        const sourceId = ThreadId.make("agent-removal-race-source");
+        const forkId = ThreadId.make("agent-removal-race-fork");
+        for (const threadId of [mainId, sourceId]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${threadId}-create`),
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            projectId,
+            title: `Session ${threadId}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        }
+        const agent: ThreadAgent = {
+          kind: "main",
+          id: ThreadAgentId.make("race-desk"),
+          name: "Race Desk",
+          purpose: "Ships releases",
+          instructions: "Never skip the changelog.",
+          accepts: "Release requests",
+          returns: "A version and its notes",
+          projectIds: [projectId],
+          routes: [],
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.agent.set",
+          commandId: CommandId.make("agent-removal-race-main-set"),
+          threadId: mainId,
+          agent,
+        });
+
+        // The fork's first look happens before the source is a child. Hold it there, join the
+        // source to the agent, and let removal snapshot. The fork then runs. It must not commit
+        // a child of this agent while that snapshot is held.
+        const forkReachedSource = yield* Deferred.make<void>();
+        const releaseSource = yield* Deferred.make<void>();
+        const snapshotted = yield* Deferred.make<void>();
+        const releaseSnapshot = yield* Deferred.make<void>();
+        const forkWaitingOnMain = yield* Deferred.make<void>();
+        const listAgentChildThreadIds = projections.listAgentChildThreadIds;
+        const { withLock } = executor;
+        let pausedForkSource = false;
+        let snapshotStarted = false;
+        const childSpy = vi
+          .spyOn(projections, "listAgentChildThreadIds")
+          .mockImplementation((agentId) =>
+            agentId === agent.id
+              ? Effect.gen(function* () {
+                  const children = yield* listAgentChildThreadIds(agentId);
+                  snapshotStarted = true;
+                  yield* Deferred.succeed(snapshotted, undefined);
+                  yield* Deferred.await(releaseSnapshot);
+                  return children;
+                })
+              : listAgentChildThreadIds(agentId),
+          );
+        const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+          key,
+          effect,
+        ) => {
+          if (key === sourceId && !pausedForkSource) {
+            pausedForkSource = true;
+            return Deferred.succeed(forkReachedSource, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSource)),
+              Effect.andThen(withLock(key, effect)),
+            );
+          }
+          return key === mainId && snapshotStarted
+            ? Deferred.succeed(forkWaitingOnMain, undefined).pipe(
+                Effect.andThen(withLock(key, effect)),
+              )
+            : withLock(key, effect);
+        };
+        const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+        const outcome = yield* Effect.gen(function* () {
+          const fork = yield* orchestrator
+            .dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make("agent-removal-race-fork"),
+              sourceThreadId: sourceId,
+              targetThreadId: forkId,
+              sourcePoint: { type: "latest_stable" },
+              sideChat: true,
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(forkReachedSource),
+            Fiber.join(fork).pipe(
+              Effect.andThen(Effect.die("The fork finished before it tried to lock its source.")),
+            ),
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-removal-race-child-set"),
+            threadId: sourceId,
+            agent: { kind: "child", id: agent.id },
+          });
+          const removal = yield* orchestrator
+            .dispatch({
+              type: "thread.agent.set",
+              commandId: CommandId.make("agent-removal-race-remove"),
+              threadId: mainId,
+              agent: null,
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(snapshotted),
+            Fiber.join(removal).pipe(
+              Effect.andThen(Effect.die("Removal finished before snapshotting its children.")),
+            ),
+          );
+          yield* Deferred.succeed(releaseSource, undefined);
+          const duringRemoval = yield* Effect.raceFirst(
+            Deferred.await(forkWaitingOnMain).pipe(Effect.as("waited" as const)),
+            Fiber.join(fork).pipe(Effect.as("committed" as const)),
+          );
+          yield* Deferred.succeed(releaseSnapshot, undefined);
+          yield* Fiber.join(removal);
+          if (duringRemoval === "waited") yield* Fiber.join(fork);
+          return duringRemoval;
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              childSpy.mockRestore();
+              lockSpy.mockRestore();
+            }),
+          ),
+        );
+        const forked = yield* orchestrator.getThreadProjection(forkId);
+        assert.deepEqual(
+          { whileRemovalHeldMain: outcome, forkAgent: forked.thread.agent ?? null },
+          { whileRemovalHeldMain: "waited", forkAgent: null },
+        );
+        assert.isNull(forked.thread.deletedAt);
+        for (const threadId of [mainId, sourceId, forkId]) {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.notEqual(projection.thread.agent?.id, agent.id);
+        }
+        assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+      }),
+  );
+
   it.effect("force-deleting a project refuses an agent change until every thread is gone", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

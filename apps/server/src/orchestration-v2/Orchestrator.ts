@@ -78,7 +78,6 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
   type ProviderThreadId,
-  type ThreadAgentId,
   type ProviderDriverKind,
   RunId,
   RUN_STOPPED_BY_USER_REASON,
@@ -17528,39 +17527,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const agentChanges = yield* Semaphore.make(1);
 
-  // Removal holds the main from its child snapshot through the main's own clear. A fork of
-  // a child takes that same lock first, then its source. The source lock alone is not enough:
-  // the child is not the main. Retry when the main moves while this waits; do not lock the
-  // thread this effect already holds.
-  const withCurrentAgentMainLock = Effect.fn("orchestrationV2.dispatch.withCurrentAgentMainLock")(
-    function* <A, E, R>(
-      command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
-      agentId: ThreadAgentId,
-      heldThreadId: ThreadId,
-      effect: Effect.Effect<A, E, R>,
-    ) {
-      for (;;) {
-        const mains = yield* projectionStore.listAgentMainThreads().pipe(mapDispatchError(command));
-        const main = mains.find((entry) => entry.agent.id === agentId);
-        if (main === undefined || main.id === heldThreadId) return yield* effect;
-        const mainId = main.id;
-        const locked = yield* threadDispatch.withLock(
-          mainId,
-          Effect.gen(function* () {
-            const current = yield* projectionStore
-              .listAgentMainThreads()
-              .pipe(mapDispatchError(command));
-            if (current.find((entry) => entry.agent.id === agentId)?.id !== mainId) {
-              return { retry: true as const };
-            }
-            return { retry: false as const, value: yield* effect };
-          }),
-        );
-        if (!locked.retry) return locked.value;
-      }
-    },
-  );
-
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -17596,24 +17562,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
     if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
-      const source = yield* findThread(command.sourceThreadId);
-      const target = yield* findThread(command.targetThreadId);
-      const skipsSourceLock =
-        source === null ||
-        target !== null ||
-        (command.sideChat === true && source.lineage.sideChat === true);
-      const sourceLocked = skipsSourceLock
-        ? dispatch
-        : threadDispatch.withLock(command.sourceThreadId, dispatch);
-      // A child fork has to wait on the main before it can write membership. Forking the
-      // main already holds that lock as the source lock.
-      if (source?.agent?.kind !== "child") return yield* sourceLocked;
-      return yield* withCurrentAgentMainLock(
-        command,
-        source.agent.id,
-        command.sourceThreadId,
-        sourceLocked,
-      );
+      // Re-read membership under the source lock. Write a child only while this
+      // attempt already holds that agent's main: this thread, or `heldMainId`
+      // taken first. Otherwise release and retry. Never lock the source twice.
+      const commitFork = Effect.fn("Orchestrator.commitAgentFork")(function* (
+        heldMainId: ThreadId | undefined,
+      ) {
+        const current = yield* findThread(command.sourceThreadId);
+        const membership = current?.agent;
+        if (membership?.kind === "child") {
+          const main = (yield* projectionStore
+            .listAgentMainThreads()
+            .pipe(mapDispatchError(command))).find((entry) => entry.agent.id === membership.id);
+          if (main !== undefined && main.id !== command.sourceThreadId && main.id !== heldMainId) {
+            return { retryMainId: main.id };
+          }
+        }
+        return { value: yield* dispatch };
+      });
+      let heldMainId: ThreadId | undefined;
+      for (;;) {
+        const source = yield* findThread(command.sourceThreadId);
+        const target = yield* findThread(command.targetThreadId);
+        if (
+          source === null ||
+          target !== null ||
+          (command.sideChat === true && source.lineage.sideChat === true)
+        ) {
+          return yield* dispatch;
+        }
+        const underSource = threadDispatch.withLock(command.sourceThreadId, commitFork(heldMainId));
+        const outcome =
+          heldMainId === undefined
+            ? yield* underSource
+            : yield* threadDispatch.withLock(
+                heldMainId,
+                Effect.gen(function* () {
+                  const stillMain = (yield* projectionStore
+                    .listAgentMainThreads()
+                    .pipe(mapDispatchError(command))).some((entry) => entry.id === heldMainId);
+                  if (!stillMain) return { staleMain: true as const };
+                  return yield* underSource;
+                }),
+              );
+        if ("value" in outcome) return outcome.value;
+        if ("staleMain" in outcome) {
+          heldMainId = undefined;
+          continue;
+        }
+        heldMainId =
+          outcome.retryMainId === command.sourceThreadId ? undefined : outcome.retryMainId;
+      }
     }
     if (
       command.type === "thread.delete" ||
@@ -17661,10 +17660,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (main) => main.id === command.threadId,
               );
               if (removed === undefined) return yield* dispatch;
-              // Hold the main before reading its children, and through their release.
-              // A fork writes a new child only while holding this lock, so the snapshot
-              // cannot miss one. Children still go before the main, so a removal that
-              // failed part way can be repeated.
+              // Hold this lock from the snapshot through the children's release.
+              // A fork writes a child only while holding it, and drops its source
+              // lock to take this one first when the source joined after its look.
+              // Children stay before the main so a partial removal can be repeated.
               return yield* threadDispatch.withLock(
                 removed.id,
                 Effect.gen(function* () {
