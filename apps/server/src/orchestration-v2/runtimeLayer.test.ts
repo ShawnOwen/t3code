@@ -1655,6 +1655,265 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }),
   );
 
+  // Fork M from T, make M the main, and make T a child. Forking T retries as
+  // main then source. Takeover onto T used to lock T, then M. Pause on that
+  // cross: joining both waits forever, so a target-first run is recorded as
+  // still suspended and fails.
+  it.effect("a fork of an agent's ancestor does not deadlock a takeover onto that ancestor", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const projectId = ProjectId.make("agent-takeover-fork");
+      const sourceId = ThreadId.make("agent-takeover-fork-source");
+      const mainId = ThreadId.make("agent-takeover-fork-main");
+      const forkId = ThreadId.make("agent-takeover-fork-next");
+      yield* projects.create({
+        commandId: CommandId.make("agent-takeover-fork-project"),
+        projectId,
+        title: "Agent takeover fork",
+        workspaceRoot: "/work/agent-takeover-fork",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("agent-takeover-fork-source-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: sourceId,
+        projectId,
+        title: "Source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      // An ordinary fork needs a finished run. A side chat would be refused as an agent main.
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const runId = RunId.make("agent-takeover-fork-run");
+      const messageId = MessageId.make("agent-takeover-fork-message");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("agent-takeover-fork-run"),
+            type: "run.created",
+            threadId: sourceId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId: sourceId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("agent-takeover-fork-message"),
+            type: "message.updated",
+            threadId: sourceId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId: sourceId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text: "Ship the release",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const sourcePoint = { type: "run" as const, runId };
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("agent-takeover-fork-main-fork"),
+        sourceThreadId: sourceId,
+        targetThreadId: mainId,
+        sourcePoint,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("takeover-desk"),
+        name: "Takeover Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-main-set"),
+        threadId: mainId,
+        agent,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-child-set"),
+        threadId: sourceId,
+        agent: { kind: "child", id: agent.id },
+      });
+
+      const forkHoldsMain = yield* Deferred.make<void>();
+      const releaseFork = yield* Deferred.make<void>();
+      const takeoverHoldsTarget = yield* Deferred.make<void>();
+      const releaseTakeover = yield* Deferred.make<void>();
+      const takeoverQueuedOnMain = yield* Deferred.make<void>();
+      const forkWaitingForTarget = yield* Deferred.make<void>();
+      const released = yield* Ref.make(false);
+      const withLock = executor.withLock;
+      let mainEntries = 0;
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) => {
+        if (key === mainId) {
+          mainEntries += 1;
+          if (mainEntries === 1) {
+            return withLock(
+              key,
+              Deferred.succeed(forkHoldsMain, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFork)),
+                Effect.andThen(effect),
+              ),
+            );
+          }
+          return Deferred.succeed(takeoverQueuedOnMain, undefined).pipe(
+            Effect.andThen(withLock(key, effect)),
+          );
+        }
+        if (key !== sourceId) return withLock(key, effect);
+        return Ref.get(released).pipe(
+          Effect.flatMap((isReleased) => {
+            if (!isReleased && mainEntries >= 1) {
+              return withLock(
+                key,
+                Deferred.succeed(takeoverHoldsTarget, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseTakeover)),
+                  Effect.andThen(effect),
+                ),
+              );
+            }
+            if (!isReleased) return withLock(key, effect);
+            return Deferred.isDone(forkWaitingForTarget).pipe(
+              Effect.flatMap((done) =>
+                (done ? Effect.void : Deferred.succeed(forkWaitingForTarget, undefined)).pipe(
+                  Effect.andThen(withLock(key, effect)),
+                ),
+              ),
+            );
+          }),
+        );
+      };
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      const outcome = yield* Effect.gen(function* () {
+        const forkFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("agent-takeover-fork-race"),
+            sourceThreadId: sourceId,
+            targetThreadId: forkId,
+            sourcePoint,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(forkHoldsMain),
+          Fiber.join(forkFiber).pipe(
+            Effect.andThen(Effect.die("The fork finished before it held the agent's main.")),
+          ),
+        );
+        const takeoverFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-takeover-fork-takeover"),
+            threadId: sourceId,
+            agent,
+            takeOver: true,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const order = yield* Effect.raceFirst(
+          Deferred.await(takeoverHoldsTarget).pipe(Effect.as("target-first" as const)),
+          Deferred.await(takeoverQueuedOnMain).pipe(Effect.as("main-first" as const)),
+        );
+        yield* Ref.set(released, true);
+        yield* Deferred.succeed(releaseFork, undefined);
+        yield* Deferred.succeed(releaseTakeover, undefined);
+        if (order === "main-first") {
+          yield* Fiber.join(forkFiber);
+          yield* Fiber.join(takeoverFiber);
+          return { order, forkStillRunning: false, takeoverStillRunning: false };
+        }
+        // Each side has asked for the lock the other holds. Joining would hang.
+        yield* Effect.all(
+          [Deferred.await(forkWaitingForTarget), Deferred.await(takeoverQueuedOnMain)],
+          { concurrency: 2 },
+        );
+        const forkPoll = forkFiber.pollUnsafe();
+        const takeoverPoll = takeoverFiber.pollUnsafe();
+        // Recorded above. Interrupt so the crossed locks do not outlive the failure.
+        yield* Effect.all([Fiber.interrupt(forkFiber), Fiber.interrupt(takeoverFiber)], {
+          concurrency: 2,
+        });
+        return {
+          order,
+          forkStillRunning: forkPoll === undefined,
+          takeoverStillRunning: takeoverPoll === undefined,
+        };
+      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+      assert.deepEqual(outcome, {
+        order: "main-first",
+        forkStillRunning: false,
+        takeoverStillRunning: false,
+      });
+      const source = yield* orchestrator.getThreadProjection(sourceId);
+      const main = yield* orchestrator.getThreadProjection(mainId);
+      const created = yield* orchestrator.getThreadProjection(forkId);
+      assert.equal(source.thread.agent?.kind, "main");
+      assert.equal(source.thread.agent?.id, agent.id);
+      assert.equal(main.thread.agent?.kind, "child");
+      assert.equal(main.thread.lineage.parentThreadId, sourceId);
+      assert.equal(created.thread.agent?.kind, "child");
+      assert.equal(created.thread.agent?.id, agent.id);
+      assert.equal(created.thread.lineage.parentThreadId, sourceId);
+      assert.deepEqual(
+        (yield* orchestrator.listAgentMainThreads()).map((thread) => thread.id),
+        [sourceId],
+      );
+      // This layer is shared. Leave no main behind for the next test.
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-remove"),
+        threadId: sourceId,
+        agent: null,
+      });
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+    }),
+  );
+
   it.effect("force-deleting a project refuses an agent change until every thread is gone", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
