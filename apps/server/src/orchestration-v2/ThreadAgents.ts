@@ -118,7 +118,9 @@ export function planThreadAgentChange(input: {
             {
               ...previous,
               agent: { kind: "child" as const, id: agent.id },
-              title: `Previous ${previous.title}`,
+              title: previous.title.startsWith("Previous ")
+                ? previous.title
+                : `Previous ${previous.title}`,
               autoSettleDisabledAt: null,
               pinnedAt: null,
               pinOrderKey: null,
