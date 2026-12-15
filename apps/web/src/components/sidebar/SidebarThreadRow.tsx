@@ -58,6 +58,7 @@ import {
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
+import { ThreadAgentBadge } from "./ThreadAgentBadge";
 import {
   memo,
   useRef,
@@ -182,7 +183,7 @@ function PendingSyncLabel() {
 
 // Subscribes to the minute tick itself, so only the label re-renders each
 // minute. The minute is passed as the clock so it is the formatter's input.
-function RelativeTimeLabel(props: { timestamp: string | null }) {
+export function RelativeTimeLabel(props: { timestamp: string | null }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return props.timestamp === null
@@ -1424,6 +1425,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {draftIndicator}
             {title}
+            <ThreadAgentBadge thread={thread} />
             {multiline ? titleLineIcons : null}
             {pinIndicator}
             {hostPressureIcon}
@@ -1790,6 +1792,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            <ThreadAgentBadge thread={thread} />
             {titleLineIcons}
           </div>
           {metaLine}
@@ -1840,8 +1843,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const agent = thread.agent?.kind === "main" ? thread.agent : null;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: agent?.name ?? thread.title,
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
@@ -2000,11 +2004,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     : "text-foreground",
               )}
             >
-              {thread.title}
+              {agent?.name ?? thread.title}
               {isRegeneratingTitle ? (
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            {agent ? null : <ThreadAgentBadge thread={thread} />}
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}
@@ -2025,6 +2030,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 query: props.searchMatchQuery ?? props.searchQuery,
               }}
             />
+          ) : agent ? (
+            <span className="truncate text-xs text-sidebar-muted-foreground">{agent.purpose}</span>
           ) : null}
         </span>
       </ThreadHoverCardTrigger>

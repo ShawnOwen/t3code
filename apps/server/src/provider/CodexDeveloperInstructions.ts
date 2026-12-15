@@ -11,6 +11,47 @@ import {
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
+/**
+ * Splits text Codex would otherwise cut off across numbered entries, breaking at line ends where it
+ * can. Codex emits entries in key order.
+ */
+export function codexContextEntries(
+  key: string,
+  text: string,
+): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  const encoder = new TextEncoder();
+  const chunks: Array<string> = [];
+  let chunk = "";
+  let bytes = 0;
+  const flush = () => {
+    if (chunk !== "") chunks.push(chunk);
+    chunk = "";
+    bytes = 0;
+  };
+  for (const line of text.split(/(?<=\n)/)) {
+    const lineBytes = encoder.encode(line).length;
+    if (bytes + lineBytes > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) flush();
+    if (lineBytes <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) {
+      chunk += line;
+      bytes += lineBytes;
+      continue;
+    }
+    for (const character of line) {
+      const size = encoder.encode(character).length;
+      if (bytes + size > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) flush();
+      chunk += character;
+      bytes += size;
+    }
+  }
+  flush();
+  return Object.fromEntries(
+    chunks.map((value, index) => [
+      `${key}_${String(index + 1).padStart(2, "0")}`,
+      { kind: "application" as const, value },
+    ]),
+  );
+}
+
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;

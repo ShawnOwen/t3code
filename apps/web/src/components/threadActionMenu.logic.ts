@@ -3,6 +3,7 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { ThreadAgentActionId } from "../threadAgents";
 
 export type ThreadActionMenuId =
   | "find"
@@ -10,6 +11,8 @@ export type ThreadActionMenuId =
   | "filter-by-project"
   | "turn-into-project"
   | "move-to-project"
+  | "agent"
+  | ThreadAgentActionId
   | "project-settings"
   | "pin"
   | "unpin"
@@ -129,6 +132,10 @@ export interface ThreadActionMenuState {
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   readonly canMoveToProject?: boolean;
+  /** Empty where the server has no agents. */
+  readonly agentItems?: ReadonlyArray<ContextMenuItem<ThreadAgentActionId>>;
+  /** An agent's main thread stays open, so the server refuses anything that ends it. */
+  readonly isAgentMain?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -199,7 +206,12 @@ export function buildThreadActionMenuItems(
                 label: resolve(msg("Un-settle thread")),
                 icon: "circle-check",
               }
-            : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
+            : {
+                id: "settle" as const,
+                label: resolve(msg("Settle thread")),
+                icon: "circle-check",
+                disabled: state.isAgentMain === true,
+              },
         ]
       : []),
     ...(state.supports.snooze
@@ -241,7 +253,7 @@ export function buildThreadActionMenuItems(
               ? resolve(msg("Regenerating…"))
               : resolve(msg("Regenerate title")),
             icon: "refresh-cw",
-            disabled: state.isRegeneratingTitle,
+            disabled: state.isRegeneratingTitle || state.isAgentMain === true,
           },
         ]
       : []),
@@ -282,7 +294,17 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
+    ...(state.agentItems?.length
+      ? [
+          {
+            id: "agent" as const,
+            label: resolve(msg("Agent")),
+            icon: "bot",
+            children: state.agentItems,
+          },
+        ]
+      : []),
+    ...(state.supports.autoSettleOptOut && state.isAgentMain !== true
       ? [
           {
             id: "auto-settle" as const,
@@ -336,7 +358,7 @@ export function buildThreadActionMenuItems(
       id: "archive",
       label: resolve(msg("Archive thread")),
       icon: "archive",
-      disabled: state.isRunning,
+      disabled: state.isRunning || state.isAgentMain === true,
       separatorBefore: true,
     },
     {
@@ -344,6 +366,7 @@ export function buildThreadActionMenuItems(
       label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
       destructive: true,
       icon: "trash",
+      disabled: state.isAgentMain === true,
     },
   ];
   return state.canOperate

@@ -123,6 +123,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -230,6 +231,11 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import {
+  planThreadAgentChange,
+  type ThreadAgentMainThread,
+  threadAgentRefusal,
+} from "./ThreadAgents.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -594,6 +600,11 @@ export interface OrchestratorV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, OrchestratorV2Error>;
+  /** The main thread of every agent, with its full profile. */
+  readonly listAgentMainThreads: () => Effect.Effect<
+    ReadonlyArray<ThreadAgentMainThread>,
+    OrchestratorV2Error
+  >;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
@@ -703,6 +714,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.agent.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -4627,6 +4639,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    const agentRefusal = threadAgentRefusal(command, thread);
+    if (agentRefusal !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: agentRefusal,
+      });
+    }
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -6115,6 +6135,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const listAgentMainThreads = (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.agent.set" }>,
+  ) => projectionStore.listAgentMainThreads().pipe(mapDispatchError(command));
+
+  const dispatchThreadAgentSet = Effect.fn("orchestrationV2.dispatch.threadAgentSet")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.agent.set" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (command.agent?.kind === "main") {
+      for (const projectId of command.agent.projectIds) {
+        const project = yield* projects.get(projectId).pipe(mapDispatchError(command));
+        if (Option.isNone(project) || project.value.deletedAt !== null) {
+          return yield* reject(`The linked project ${projectId} was not found.`);
+        }
+      }
+    }
+    const now = yield* DateTime.now;
+    const plan = planThreadAgentChange({
+      command,
+      thread,
+      mains: yield* listAgentMainThreads(command),
+      now,
+    });
+    if ("refused" in plan) return yield* reject(plan.refused);
+    for (const changed of plan.threads) {
+      yield* emit(
+        events,
+        command,
+      )({
+        // An existing event type, so a server from before agents can still read the log.
+        type: "thread.metadata-updated",
+        threadId: changed.id,
+        providerInstanceId: changed.providerInstanceId,
+        occurredAt: now,
+        payload: changed,
+      });
+    }
+  });
+
   const dispatchThreadProjectAdoptFolder = Effect.fn(
     "orchestrationV2.dispatch.threadProjectAdoptFolder",
   )(function* (
@@ -6614,9 +6686,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
+    // Re-read under the main's lock, which was taken before this write. A removal that
+    // already cleared the agent must not leave this fork as its child.
+    const membership = sourceProjection.thread.agent;
+    const agentStillHeld =
+      membership == null ||
+      (yield* projectionStore.listAgentMainThreads().pipe(mapDispatchError(command))).some(
+        (main) => main.agent.id === membership.id,
+      );
+    const forkSource = agentStillHeld
+      ? sourceProjection
+      : {
+          ...sourceProjection,
+          thread: { ...sourceProjection.thread, agent: null },
+        };
     const { targetThread, transfer } = yield* threadForkService
       .plan({
-        sourceProjection,
+        sourceProjection: forkSource,
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
@@ -16665,6 +16751,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           );
         });
+        const agentRefusal = threadAgentRefusal(
+          command,
+          yield* projectionStore
+            .getThread(command.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            ),
+        );
+        if (agentRefusal !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: agentRefusal,
+          });
+        }
         // Checked under the thread lock: a message sent since the client looked keeps the thread.
         if (command.onlyIfUnused === true) {
           const usage = yield* projectionStore
@@ -16789,6 +16892,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
+        break;
+      case "thread.agent.set":
+        yield* dispatchThreadAgentSet(command, events);
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
@@ -17167,6 +17273,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           command.type === "subagent.stop" ||
+          // Choosing the agent a thread already has is not an error.
+          command.type === "thread.agent.set" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
@@ -17417,6 +17525,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const agentChanges = yield* Semaphore.make(1);
+
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -17452,15 +17562,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
     if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
-      const source = yield* findThread(command.sourceThreadId);
-      const target = yield* findThread(command.targetThreadId);
-      const skipsSourceLock =
-        source === null ||
-        target !== null ||
-        (command.sideChat === true && source.lineage.sideChat === true);
-      return yield* skipsSourceLock
-        ? dispatch
-        : threadDispatch.withLock(command.sourceThreadId, dispatch);
+      // Re-read membership under the source lock. Write a child only while this
+      // attempt already holds that agent's main: this thread, or `heldMainId`
+      // taken first. Otherwise release and retry. Never lock the source twice.
+      const commitFork = Effect.fn("Orchestrator.commitAgentFork")(function* (
+        heldMainId: ThreadId | undefined,
+      ) {
+        const current = yield* findThread(command.sourceThreadId);
+        const membership = current?.agent;
+        if (membership?.kind === "child") {
+          const main = (yield* projectionStore
+            .listAgentMainThreads()
+            .pipe(mapDispatchError(command))).find((entry) => entry.agent.id === membership.id);
+          if (main !== undefined && main.id !== command.sourceThreadId && main.id !== heldMainId) {
+            return { retryMainId: main.id };
+          }
+        }
+        return { value: yield* dispatch };
+      });
+      let heldMainId: ThreadId | undefined;
+      for (;;) {
+        const source = yield* findThread(command.sourceThreadId);
+        const target = yield* findThread(command.targetThreadId);
+        if (
+          source === null ||
+          target !== null ||
+          (command.sideChat === true && source.lineage.sideChat === true)
+        ) {
+          return yield* dispatch;
+        }
+        const underSource = threadDispatch.withLock(command.sourceThreadId, commitFork(heldMainId));
+        const outcome =
+          heldMainId === undefined
+            ? yield* underSource
+            : yield* threadDispatch.withLock(
+                heldMainId,
+                Effect.gen(function* () {
+                  const stillMain = (yield* projectionStore
+                    .listAgentMainThreads()
+                    .pipe(mapDispatchError(command))).some((entry) => entry.id === heldMainId);
+                  if (!stillMain) return { staleMain: true as const };
+                  return yield* underSource;
+                }),
+              );
+        if ("value" in outcome) return outcome.value;
+        if ("staleMain" in outcome) {
+          heldMainId = undefined;
+          continue;
+        }
+        heldMainId =
+          outcome.retryMainId === command.sourceThreadId ? undefined : outcome.retryMainId;
+      }
     }
     if (
       command.type === "thread.delete" ||
@@ -17493,6 +17645,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             dispatchWithReceiptEffect(command, childIds),
           );
         }),
+      );
+    }
+    if (command.type === "thread.agent.set") {
+      // One change at a time, so an agent ID never gets two main threads. The deletion
+      // lock is taken before any thread lock, the same order a project cascade uses, so
+      // a force delete cannot stop after some of its threads are already gone.
+      return yield* agentChanges.withPermits(1)(
+        threadDispatch.withDeletionLock(
+          Effect.gen(function* () {
+            const { agent } = command;
+            if (agent === null) {
+              const removed = (yield* listAgentMainThreads(command)).find(
+                (main) => main.id === command.threadId,
+              );
+              if (removed === undefined) return yield* dispatch;
+              // Hold this lock from the snapshot through the children's release.
+              // A fork writes a child only while holding it, and drops its source
+              // lock to take this one first when the source joined after its look.
+              // Children stay before the main so a partial removal can be repeated.
+              return yield* threadDispatch.withLock(
+                removed.id,
+                Effect.gen(function* () {
+                  const current = yield* findThread(removed.id);
+                  const childIds =
+                    current?.agent?.kind === "main" && current.agent.id === removed.agent.id
+                      ? yield* projectionStore
+                          .listAgentChildThreadIds(removed.agent.id)
+                          .pipe(mapDispatchError(command))
+                      : [];
+                  for (const childId of childIds) {
+                    yield* threadDispatch.withLock(
+                      childId,
+                      dispatchWithReceiptEffect({
+                        ...command,
+                        commandId: CommandId.make(`${command.commandId}:release:${childId}`),
+                        threadId: childId,
+                      }),
+                    );
+                  }
+                  return yield* dispatchWithReceiptEffect(command);
+                }),
+              );
+            }
+            const previous =
+              agent.kind === "main" && command.takeOver === true
+                ? (yield* listAgentMainThreads(command)).find((main) => main.agent.id === agent.id)
+                : undefined;
+            if (previous === undefined || previous.id === command.threadId) return yield* dispatch;
+            // Current main, then the thread that replaces it. A fork of that
+            // thread retries in the same order, even when it is an ancestor.
+            return yield* threadDispatch.withLock(previous.id, dispatch);
+          }),
+        ),
       );
     }
     // Taken before the lineage read, so a message whose read yields keeps its
@@ -18234,6 +18439,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore
         .getThreadLinkMetadata(threadIds)
         .pipe(Effect.mapError(shellProjectionError));
+    }),
+    listAgentMainThreads: Effect.fn("OrchestratorV2.listAgentMainThreads")(function () {
+      return projectionStore.listAgentMainThreads().pipe(Effect.mapError(shellProjectionError));
     }),
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));

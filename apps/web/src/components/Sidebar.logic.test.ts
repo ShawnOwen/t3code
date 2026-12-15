@@ -27,6 +27,7 @@ import {
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
   planSidebarThreadDrop,
+  sidebarThreadSupportsSettlement,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   sortScopedProjectsForSidebar,
@@ -1238,6 +1239,39 @@ describe("Working shelf (beta)", () => {
       marker("settled-header"),
       row("s1", "settled"),
     ];
+
+    it("refuses to drop an agent's main thread onto Settled", () => {
+      expect(sidebarThreadSupportsSettlement({ serverConfigured: true, agentKind: "main" })).toBe(
+        false,
+      );
+      expect(sidebarThreadSupportsSettlement({ serverConfigured: true, agentKind: "child" })).toBe(
+        true,
+      );
+      expect(sidebarThreadSupportsSettlement({ serverConfigured: true })).toBe(true);
+      expect(sidebarThreadSupportsSettlement({ serverConfigured: false, agentKind: "child" })).toBe(
+        false,
+      );
+      const target = resolveSidebarDropTarget(items, "a1", "s1");
+      expect(target?.section).toBe("settled");
+      expect(
+        planSidebarThreadDrop({
+          activeKey: "a1",
+          activeSection: "active",
+          supportsSettlement: sidebarThreadSupportsSettlement({
+            serverConfigured: true,
+            agentKind: "main",
+          }),
+          target: target!,
+          pinnedOrder: ["p1"],
+          pinnedKeysById: new Map([["p1", "m"]]),
+          activeOrder: ["a1", "a2"],
+          activeKeysById: new Map([
+            ["a1", "f"],
+            ["a2", "t"],
+          ]),
+        }),
+      ).toEqual({ kind: "none" });
+    });
 
     it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();

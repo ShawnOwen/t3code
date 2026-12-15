@@ -66,6 +66,24 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("offers nothing that would end an agent's main thread", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      isAgentMain: true,
+      agentItems: [{ id: "agent:setup", label: "Agent settings…" }],
+    });
+    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual([
+      "settle",
+      "regenerate-title",
+      "archive",
+      "delete",
+    ]);
+    expect(items.some((item) => item.id === "auto-settle")).toBe(false);
+    expect(items.find((item) => item.id === "agent")?.children?.map((item) => item.id)).toEqual([
+      "agent:setup",
+    ]);
+  });
+
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

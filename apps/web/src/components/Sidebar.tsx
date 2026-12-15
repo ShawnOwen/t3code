@@ -12,6 +12,13 @@ import {
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { openMoveThreadDialog } from "./MoveThreadDialog";
+import { openThreadAgentDialog } from "./ThreadAgentDialog";
+import {
+  SidebarAgentDirectory,
+  sidebarAgentRows,
+  SidebarCountHeading,
+} from "./sidebar/SidebarAgentDirectory";
+import { SidebarAgentFilter } from "./sidebar/SidebarAgentFilter";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -92,6 +99,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  Fragment,
 } from "react";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 
@@ -127,6 +135,17 @@ import {
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
+import {
+  buildThreadAgentMenuItems,
+  isThreadAgentAction,
+  agentNameFromTitle,
+  buildThreadAgentDirectory,
+  matchesThreadAgentFilter,
+  resolveThreadAgentFilter,
+  type ThreadAgentFilter,
+  type ThreadAgentMainShell,
+} from "../threadAgents";
+import { useThreadAgentActions } from "../hooks/useThreadAgentActions";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
@@ -160,6 +179,7 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
+  useAgentMainThreads,
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
@@ -205,6 +225,7 @@ import {
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
+  sidebarThreadSupportsSettlement,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -362,6 +383,7 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const AGENTS_NOT_SET_UP_EXPANDED_KEY = "t3code:sidebar:agents-not-set-up-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -379,6 +401,8 @@ type SidebarOptimisticDrop = {
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly agentFilter: ThreadAgentFilter;
+  readonly agentMains: ReadonlyArray<ThreadAgentMainShell>;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -447,6 +471,8 @@ function useSidebarThreads(input: {
   readonly includeOlderSettled: boolean;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly agentFilter: ThreadAgentFilter;
+  readonly agentMains: ReadonlyArray<ThreadAgentMainShell>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -462,6 +488,8 @@ function useSidebarThreads(input: {
   const {
     projectScopeKey,
     scopedProjectKeys,
+    agentFilter,
+    agentMains,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -502,19 +530,22 @@ function useSidebarThreads(input: {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const tailScopeKey = `${agentFilter}\n${projectScopeKey ?? ""}`;
   const [settledTail, setSettledTail] = useState({
-    scopeKey: projectScopeKey,
+    scopeKey: tailScopeKey,
     count: SETTLED_TAIL_INITIAL_COUNT,
   });
-  if (settledTail.scopeKey !== projectScopeKey) {
-    setSettledTail({ scopeKey: projectScopeKey, count: SETTLED_TAIL_INITIAL_COUNT });
+  if (settledTail.scopeKey !== tailScopeKey) {
+    setSettledTail({ scopeKey: tailScopeKey, count: SETTLED_TAIL_INITIAL_COUNT });
   }
   const settledVisibleCount =
-    settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
+    settledTail.scopeKey === tailScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
   const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
+    agentFilter,
+    agentMains,
     delegatedUnderParent,
     serverConfigs,
     connectedEnvironmentIds,
@@ -534,8 +565,9 @@ function useSidebarThreads(input: {
   });
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
-  const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+  const unloadedSettledCount = olderSettledShelf.unloadedCount(partition.visibleThreads);
+  // The server counts older threads without their agents, so an agent view counts loaded ones.
+  const settledCount = settledThreads.length + (agentFilter === "all" ? unloadedSettledCount : 0);
   const visibleSettledThreads = (() => {
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
     if (
@@ -618,6 +650,7 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
+    unloadedSettledCount,
     hiddenSettledCount: Math.max(0, settledCount - visibleSettledThreads.length),
     showMoreSettled: () =>
       setSettledTail((current) => ({
@@ -667,6 +700,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
     scopedProjectKeys,
+    agentFilter,
+    agentMains,
     delegatedUnderParent,
     serverConfigs,
     optimisticDrop,
@@ -692,6 +727,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   for (const thread of visible) {
+    if (!matchesThreadAgentFilter(thread, agentFilter, agentMains)) continue;
     const configLoaded = serverConfigs.has(thread.environmentId);
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (optimisticDrop?.key === threadKey) {
@@ -994,6 +1030,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const runThreadAgentAction = useThreadAgentActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -1381,6 +1418,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     Schema.Boolean,
   );
   const customThreadView = mostRecent || unreadOnly || approvalOnly;
+  const agentMains = useAgentMainThreads();
+  const [storedAgentFilter, setStoredAgentFilter] = useLocalStorage(
+    "t3code:sidebar:agent-filter",
+    "all",
+    Schema.String,
+  );
+  const setAgentFilter = (filter: ThreadAgentFilter) => {
+    // A selection can hold threads the next filter hides.
+    clearSelection();
+    setStoredAgentFilter(filter);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };
+  const agentEnvironmentIds = [...serverConfigs].flatMap(([environmentId, config]) =>
+    config.environment.capabilities.threadAgents === true ? [environmentId] : [],
+  );
+  // Without a server that has agents the filter menu is hidden, so a stored choice must not apply.
+  const agentFilter =
+    serverConfigs.size > 0 && agentEnvironmentIds.length === 0
+      ? "all"
+      : resolveThreadAgentFilter(storedAgentFilter, agentMains);
   const localVisits = useUiStateStore((state) =>
     unreadOnly ? state.threadLastVisitedAtById : null,
   );
@@ -1399,6 +1456,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
+    unloadedSettledCount,
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
@@ -1423,9 +1481,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
-    includeOlderSettled: mostRecent || unreadOnly,
+    includeOlderSettled: mostRecent || unreadOnly || agentFilter.startsWith("agent:"),
     projectScopeKey,
     scopedProjectKeys,
+    agentFilter,
+    agentMains,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -1442,6 +1502,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+
+  // These views list threads from every age, not only those the Settled shelf has shown.
+  const loadsOlderThreads = customThreadView || agentFilter.startsWith("agent:");
+  const startNewAgent = () => {
+    const environmentId =
+      agentEnvironmentIds.find(
+        (id) => id === (routeThreadRef?.environmentId ?? primaryEnvironmentId),
+      ) ?? agentEnvironmentIds[0];
+    if (environmentId === undefined) return;
+    openThreadAgentDialog({ environmentId, thread: null, profileFrom: null });
+  };
 
   const viewThreads = customThreadView
     ? searchableThreads.filter((thread) => {
@@ -1472,11 +1543,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   }
 
-  const threadByKey = customThreadView
-    ? new Map(viewThreads.map((thread) => [threadShellKey(thread), thread]))
+  // Unread and approval views pick threads by what they need, so those stay flat lists.
+  const agentDirectory =
+    agentFilter === "agents" && !unreadOnly && !approvalOnly
+      ? buildThreadAgentDirectory(
+          searchableThreads.filter(
+            (thread) => sectionByThreadKey.get(threadShellKey(thread)) !== "settled",
+          ),
+          agentMains,
+        )
+      : null;
+  const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<string>>(() => new Set());
+  const [agentsNotSetUpExpanded, setAgentsNotSetUpExpanded] = useLocalStorage(
+    AGENTS_NOT_SET_UP_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
+  const agentRows = agentDirectory
+    ? sidebarAgentRows(agentDirectory, {
+        expandedAgents,
+        notSetUpExpanded: agentsNotSetUpExpanded,
+        activeThreadKey: routeRowThreadKey,
+      })
+    : null;
+
+  const flatThreads =
+    agentRows?.map((row) => row.thread) ?? (customThreadView ? viewThreads : null);
+  const threadByKey = flatThreads
+    ? new Map(flatThreads.map((thread) => [threadShellKey(thread), thread]))
     : defaultThreadByKey;
-  const orderedThreadKeys = customThreadView
-    ? viewThreads.map(threadShellKey)
+  const orderedThreadKeys = flatThreads
+    ? flatThreads.map(threadShellKey)
     : defaultOrderedThreadKeys;
 
   // Ranked across environments as the palette ranks them, so one
@@ -1523,7 +1620,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchQuery,
       new Set(messageOrder.keys),
     );
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  // Agents lead the title matches. Message matches arrive late, so they stay below.
+  const agentResults = threadTitleResults.filter((thread) => thread.agent?.kind === "main");
+  const notSetUpResults = threadTitleResults.filter(
+    (thread) => !thread.agent && agentNameFromTitle(thread.title) !== null,
+  );
+  const groupedResults = new Set([...agentResults, ...notSetUpResults]);
+  const otherResults = [
+    ...threadTitleResults.filter((thread) => !groupedResults.has(thread)),
+    ...threadContentResults,
+  ];
+  const threadSearchResults = [...agentResults, ...notSetUpResults, ...otherResults];
+  const searchGroupHeadings = new Map<number, { label: string; count: number }>();
+  if (groupedResults.size > 0) {
+    let start = 0;
+    for (const [label, count] of [
+      [gt("Agents"), agentResults.length],
+      [gt("Agents not set up"), notSetUpResults.length],
+      [gt("Threads"), otherResults.length],
+    ] as const) {
+      if (count > 0) searchGroupHeadings.set(start, { label, count });
+      start += count;
+    }
+  }
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -1568,10 +1687,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftTerminalLabels,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
-  // Search hides them, so they drop out while it is open.
-  const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
+  // Search and the agent list hide them, so they drop out while either is open.
+  const listedDraftIds = isSearchingThreads || agentDirectory ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = customThreadView
+  const orderedRowKeys = flatThreads
     ? orderedThreadKeys
     : [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
@@ -2232,7 +2351,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             activeSection: draggedFromSection,
             activePinned: source.pinnedAt != null,
             activeSettled: source.settledOverride === "settled",
-            supportsSettlement: serverConfigs.has(source.environmentId),
+            supportsSettlement: sidebarThreadSupportsSettlement({
+              serverConfigured: serverConfigs.has(source.environmentId),
+              agentKind: source.agent?.kind,
+            }),
             target,
             pinnedOrder: pinnedKeys,
             pinnedKeysById,
@@ -2266,7 +2388,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       activePinned: activeThread.pinnedAt != null,
       activeSettled: activeThread.settledOverride === "settled",
-      supportsSettlement: serverConfigs.has(activeThread.environmentId),
+      supportsSettlement: sidebarThreadSupportsSettlement({
+        serverConfigured: serverConfigs.has(activeThread.environmentId),
+        agentKind: activeThread.agent?.kind,
+      }),
       target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
@@ -2471,15 +2596,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return thread ? [thread] : [];
       });
       const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
+        (thread) => thread.settledOverride !== "settled" && thread.agent?.kind !== "main",
       );
+      // The server refuses to delete an agent's main thread. Leave those out of the count.
+      const deletableThreads = selectedThreads.filter((thread) => thread.agent?.kind !== "main");
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
-      const titleRegenerationThreads = selectedThreads.filter((thread) =>
-        serverConfigs.has(thread.environmentId),
+      const titleRegenerationThreads = selectedThreads.filter(
+        (thread) => serverConfigs.has(thread.environmentId) && thread.agent?.kind !== "main",
       );
       const regeneratableTitleThreads = titleRegenerationThreads.filter(
         (thread) => thread.titleRegeneration == null,
@@ -2560,9 +2687,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             {
               id: "delete",
-              label: gt("Delete ({count})", { count }),
+              label: gt("Delete ({count})", { count: deletableThreads.length }),
               destructive: true,
-              disabled: !canOperateThreads(selectedThreads),
+              disabled: deletableThreads.length === 0 || !canOperateThreads(deletableThreads),
             },
           ],
           position,
@@ -2582,8 +2709,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
-      if (clicked.value === "settle" && actionTargets.length === 0) return;
+              : clicked.value === "delete"
+                ? deletableThreads
+                : selectedThreads;
+      if ((clicked.value === "settle" || clicked.value === "delete") && actionTargets.length === 0)
+        return;
       if (
         clicked.value !== "mark-unread" &&
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value))
@@ -2674,12 +2804,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (clicked.value !== "delete") return;
+      const threadsToDelete = deletableThreads.flatMap((thread) => {
+        const current = threadByKeyRef.current.get(threadShellKey(thread));
+        return current && current.agent?.kind !== "main" ? [current] : [];
+      });
+      if (threadsToDelete.length === 0) return;
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
             [
               gt("{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}", {
-                count,
+                count: threadsToDelete.length,
               }),
               gt("This permanently clears conversation history for these threads."),
             ].join("\n"),
@@ -2688,20 +2823,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
       }
-      if (
-        !checkThreadOperations(
-          threadKeys.flatMap((threadKey) => {
-            const thread = threadByKeyRef.current.get(threadKey);
-            return thread ? [thread] : [];
-          }),
-        )
-      )
-        return;
+      if (!checkThreadOperations(threadsToDelete)) return;
       const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
-        entries: threadKeys.map((threadKey) => ({ threadKey })),
+        entries: threadsToDelete.map((thread) => ({ threadKey: threadShellKey(thread) })),
         delete: async ({ threadKey }, deletedThreadKeys) => {
           const thread = threadByKeyRef.current.get(threadKey);
-          if (!thread) return null;
+          if (!thread || thread.agent?.kind === "main") return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
           });
@@ -2869,6 +2996,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canMoveToProject: moveProjects.length > 0,
+              agentItems:
+                serverConfigs.get(thread.environmentId)?.environment.capabilities.threadAgents ===
+                true
+                  ? buildThreadAgentMenuItems(thread, agentMains)
+                  : [],
+              isAgentMain: thread.agent?.kind === "main",
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2900,6 +3033,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        if (isThreadAgentAction(clicked.value)) {
+          await runThreadAgentAction(threadRef, clicked.value);
           return;
         }
         if (clicked.value === "move-to-project") {
@@ -3262,6 +3399,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </MenuPopup>
                 </Menu>
               }
+              agentFilter={
+                agentEnvironmentIds.length > 0 ? (
+                  <SidebarAgentFilter
+                    filter={agentFilter}
+                    agents={agentMains}
+                    onFilterChange={setAgentFilter}
+                    onNewAgent={startNewAgent}
+                  />
+                ) : null
+              }
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -3550,45 +3697,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const threadKey = scopedThreadKey(
                       scopeThreadRef(thread.environmentId, thread.id),
                     );
+                    const heading = searchGroupHeadings.get(index);
                     return (
-                      <SidebarSearchResultRow
-                        isSettled={settledThreadKeys.has(threadKey)}
-                        key={threadKey}
-                        thread={thread}
-                        project={
-                          projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-                        }
-                        projectDisplayName={
-                          projectDisplayNameByKey.get(
-                            `${thread.environmentId}:${thread.projectId}`,
-                          ) ?? null
-                        }
-                        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                        environmentMachine={
-                          environmentMachineById.get(thread.environmentId) ?? "server"
-                        }
-                        providerEntryByInstanceId={
-                          providerEntriesByEnvironment.get(thread.environmentId) ??
-                          EMPTY_PROVIDER_ENTRIES
-                        }
-                        isHighlighted={activeSearchResultIndex === index}
-                        isRouteActive={routeRowThreadKey === threadKey}
-                        resultId={threadSearchResultId(index)}
-                        searchMatch={
-                          threadSearchMatchByKey.get(
-                            threadSearchMatchKey({
-                              environmentId: thread.environmentId,
-                              threadId: thread.id,
-                            }),
-                          ) ?? null
-                        }
-                        searchQuery={threadSearchQuery}
-                        searchMatchQuery={threadSearch.query}
-                        onHighlight={() => setActiveSearchResultIndex(index)}
-                        onSelect={() => selectThreadSearchResult(thread)}
-                        onContextMenu={handleSearchResultContextMenu}
-                        onFileDropThreads={handleThreadFileDrop}
-                      />
+                      <Fragment key={threadKey}>
+                        {heading ? <SidebarCountHeading {...heading} /> : null}
+                        <SidebarSearchResultRow
+                          isSettled={settledThreadKeys.has(threadKey)}
+                          thread={thread}
+                          project={
+                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                          }
+                          projectDisplayName={
+                            projectDisplayNameByKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? null
+                          }
+                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+                          environmentMachine={
+                            environmentMachineById.get(thread.environmentId) ?? "server"
+                          }
+                          providerEntryByInstanceId={
+                            providerEntriesByEnvironment.get(thread.environmentId) ??
+                            EMPTY_PROVIDER_ENTRIES
+                          }
+                          isHighlighted={activeSearchResultIndex === index}
+                          isRouteActive={routeRowThreadKey === threadKey}
+                          resultId={threadSearchResultId(index)}
+                          searchMatch={
+                            threadSearchMatchByKey.get(
+                              threadSearchMatchKey({
+                                environmentId: thread.environmentId,
+                                threadId: thread.id,
+                              }),
+                            ) ?? null
+                          }
+                          searchQuery={threadSearchQuery}
+                          searchMatchQuery={threadSearch.query}
+                          onHighlight={() => setActiveSearchResultIndex(index)}
+                          onSelect={() => selectThreadSearchResult(thread)}
+                          onContextMenu={handleSearchResultContextMenu}
+                          onFileDropThreads={handleThreadFileDrop}
+                        />
+                      </Fragment>
                     );
                   })}
                 </ul>
@@ -3608,15 +3758,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
-          !customThreadView &&
-          !hasProjectFolders &&
-          visibleDraftSessionCount === 0 &&
-          pinnedThreads.length +
-            activeThreads.length +
-            workingThreads.length +
-            snoozedThreads.length ===
-            0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+          (agentDirectory
+            ? agentDirectory.agents.length + agentDirectory.notSetUp.length === 0
+            : !customThreadView &&
+              !hasProjectFolders &&
+              visibleDraftSessionCount === 0 &&
+              pinnedThreads.length +
+                activeThreads.length +
+                workingThreads.length +
+                snoozedThreads.length ===
+                0 &&
+              (settledCount === 0 || scopedProjectGroups.length > 0)) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -3630,6 +3782,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   >
                     <PlusIcon className="-mx-0.5 size-3" />
                     <T>Add project</T>
+                  </button>
+                </>
+              ) : agentFilter !== "all" ? (
+                <>
+                  <span>
+                    {agentFilter === "agents" && agentMains.length === 0
+                      ? gt("No agents yet")
+                      : gt("No threads match this agent filter")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      agentMains.length === 0 ? startNewAgent() : setAgentFilter("all")
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    {agentMains.length === 0 ? <T>New agent…</T> : <T>All threads</T>}
                   </button>
                 </>
               ) : scopedProjectGroups.length > 0 ? (
@@ -3660,7 +3829,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {!isSearchingThreads && agentDirectory && agentRows ? (
+            <SidebarAgentDirectory
+              rows={agentRows}
+              agentCount={agentDirectory.agents.length}
+              notSetUpCount={agentDirectory.notSetUp.length}
+              expandedAgents={expandedAgents}
+              onToggleAgent={(key) =>
+                setExpandedAgents((current) => {
+                  const next = new Set(current);
+                  if (!next.delete(key)) next.add(key);
+                  return next;
+                })
+              }
+              notSetUpExpanded={agentsNotSetUpExpanded}
+              onToggleNotSetUp={() => setAgentsNotSetUpExpanded((value) => !value)}
+              canSetUp={(thread) => agentEnvironmentIds.includes(thread.environmentId)}
+              onSetUp={(threadRef) => void runThreadAgentAction(threadRef, "agent:setup")}
+              activeThreadKey={routeRowThreadKey}
+              projectOf={(thread) =>
+                projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+              }
+              onOpen={(threadRef) => void navigateToThread(threadRef)}
+              onContextMenu={handleSearchResultContextMenu}
+            />
+          ) : null}
+          {!isSearchingThreads && !agentDirectory ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -3735,7 +3929,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ? "unsettle"
                                 : "settle"
                           }
-                          settlementSupported={serverConfigs.has(thread.environmentId)}
+                          settlementSupported={sidebarThreadSupportsSettlement({
+                            serverConfigured: serverConfigs.has(thread.environmentId),
+                            agentKind: thread.agent?.kind,
+                          })}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
@@ -4002,15 +4199,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     return items;
                   })()}
                   {(
-                    customThreadView
-                      ? settledCount > settledThreads.length
-                      : settledShelfExpanded && hiddenSettledCount > 0
+                    loadsOlderThreads
+                      ? unloadedSettledCount > 0
+                      : settledShelfExpanded &&
+                        (hiddenSettledCount > 0 ||
+                          (agentFilter !== "all" && unloadedSettledCount > 0))
                   ) ? (
                     <li className="list-none">
                       <button
                         type="button"
                         data-sidebar-row="settled:more"
-                        data-sidebar-parent={customThreadView ? undefined : "shelf:settled"}
+                        data-sidebar-parent={loadsOlderThreads ? undefined : "shelf:settled"}
                         aria-disabled={olderSettledShelf.loading}
                         onClick={() => {
                           if (olderSettledShelf.loading) return;
@@ -4025,7 +4224,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? gt("Loading")
                           : olderSettledShelf.failed
                             ? gt("Could not load older threads. Retry")
-                            : customThreadView
+                            : loadsOlderThreads || hiddenSettledCount === 0
                               ? gt("Load more")
                               : gt(
                                   "{count, plural, one {Show {count} more} other {Show {count} more}}",

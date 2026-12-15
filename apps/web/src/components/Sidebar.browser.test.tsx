@@ -13,6 +13,7 @@ import {
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  ThreadAgentId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -806,6 +807,90 @@ describe("sidebar selection menu", () => {
     expect(settleItem?.label).toBe("Settle (1)");
     selection.clearSelection();
   });
+
+  it("deletes only the ordinary threads in a selection that includes an agent's main", async () => {
+    const activeProject = project("active");
+    const mainThread = {
+      ...threadShell(activeProject.id, 0),
+      title: "Agent main",
+      agent: {
+        kind: "main" as const,
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [activeProject.id],
+        routes: [],
+      },
+    };
+    const ordinaryA = { ...threadShell(activeProject.id, 1), title: "Ordinary one" };
+    const ordinaryB = { ...threadShell(activeProject.id, 2), title: "Ordinary two" };
+    const routeRef = { environmentId: activeProject.environmentId, threadId: ordinaryA.id };
+    const deletedThreadIds: Array<string> = [];
+    const show = vi.fn().mockResolvedValue("delete");
+    const confirm = vi.fn().mockResolvedValue(true);
+    const deleteCommand = vi.fn();
+    deleteCommand.mockImplementation(
+      async (value: { readonly input?: { readonly threadId?: string } }) => {
+        if (value.input?.threadId) deletedThreadIds.push(value.input.threadId);
+        return { _tag: "Success" as const };
+      },
+    );
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(deleteCommand);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([mainThread, ordinaryA, ordinaryB]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: routeRef,
+    });
+    try {
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      await expect.element(screen.getByText("Agent main").first()).toBeInTheDocument();
+      const selection = useThreadSelectionStore.getState();
+      selection.clearSelection();
+      for (const thread of [mainThread, ordinaryA, ordinaryB]) {
+        selection.toggleThread(
+          scopedThreadKey(scopeThreadRef(activeProject.environmentId, thread.id)),
+        );
+      }
+      await userEvent.click(screen.getByText("Agent main").first(), { button: "right" });
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+      const deleteItem = show.mock.lastCall?.[0].find(
+        (item: { id: string }) => item.id === "delete",
+      );
+      expect(deleteItem?.label).toBe("Delete (2)");
+      expect(deleteItem?.disabled).toBe(false);
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(String(confirm.mock.lastCall?.[0])).toContain("2");
+      expect(String(confirm.mock.lastCall?.[0])).not.toContain("3");
+      await vi.waitFor(() => expect(deletedThreadIds).toHaveLength(2));
+      expect(deletedThreadIds).toEqual([ordinaryA.id, ordinaryB.id]);
+      selection.clearSelection();
+    } finally {
+      vi.mocked(useOrchestrationCommand).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+      vi.mocked(readLocalApi).mockRestore();
+    }
+  });
 });
 
 describe("sidebar settled pagination", () => {
@@ -861,6 +946,7 @@ describe("sidebar settled pagination", () => {
         [
           activeProject.environmentId,
           {
+            environment: { capabilities: {} },
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
           } as unknown as EnvironmentServerConfig,

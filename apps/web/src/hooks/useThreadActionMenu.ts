@@ -36,9 +36,12 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
+import { buildThreadAgentMenuItems, isThreadAgentAction } from "../threadAgents";
 import {
+  readAgentMainThreads,
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsThreadAgents,
   readEnvironmentSupportsThreadProjectMove,
   readEnvironmentSupportsThreadProjectMoveFromScratch,
   readThreadShell,
@@ -57,6 +60,7 @@ import { threadMoveProjects, threadRuntimeCanArchive } from "@t3tools/client-run
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
+import { useThreadAgentActions } from "./useThreadAgentActions";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
@@ -104,6 +108,7 @@ export function useThreadActionMenu(input: {
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
+  const runThreadAgentAction = useThreadAgentActions();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -150,6 +155,10 @@ export function useThreadActionMenu(input: {
         : [];
     const items = buildThreadActionMenuItems({
       canMoveToProject: moveProjects.length > 0,
+      agentItems: readEnvironmentSupportsThreadAgents(threadRef.environmentId)
+        ? buildThreadAgentMenuItems(thread, readAgentMainThreads())
+        : [],
+      isAgentMain: thread.agent?.kind === "main",
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -199,6 +208,10 @@ export function useThreadActionMenu(input: {
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result));
         }
+        return;
+      }
+      if (isThreadAgentAction(action)) {
+        await runThreadAgentAction(threadRef, action);
         return;
       }
       if (action === "move-to-project") {

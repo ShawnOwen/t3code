@@ -39,6 +39,8 @@ import {
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  type ThreadAgent,
+  ThreadAgentId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -1347,6 +1349,699 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         { afterLastForks: yield* pagesOnDisk, forkOfDeleted },
         { afterLastForks: [false, false, false], forkOfDeleted: `Thread ${first} was deleted.` },
       );
+    }),
+  );
+
+  it.effect("a fork of a child waits out removal and does not join the removed agent", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const projectId = ProjectId.make("agent-removal-fork");
+      yield* projects.create({
+        commandId: CommandId.make("agent-removal-fork-project"),
+        projectId,
+        title: "Agent removal fork",
+        workspaceRoot: "/work/agent-removal-fork",
+      });
+      const mainId = ThreadId.make("agent-removal-fork-main");
+      const childId = ThreadId.make("agent-removal-fork-child");
+      const forkId = ThreadId.make("agent-removal-fork-new");
+      for (const threadId of [mainId, childId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: `Session ${threadId}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-removal-fork-main-set"),
+        threadId: mainId,
+        agent,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-removal-fork-child-set"),
+        threadId: childId,
+        agent: { kind: "child", id: agent.id },
+      });
+
+      const snapshotted = yield* Deferred.make<void>();
+      const releaseSnapshot = yield* Deferred.make<void>();
+      const forkWaiting = yield* Deferred.make<void>();
+      const listAgentChildThreadIds = projections.listAgentChildThreadIds;
+      const withLock = executor.withLock;
+      let snapshotStarted = false;
+      const childSpy = vi
+        .spyOn(projections, "listAgentChildThreadIds")
+        .mockImplementation((agentId) =>
+          agentId === agent.id
+            ? Effect.gen(function* () {
+                const children = yield* listAgentChildThreadIds(agentId);
+                snapshotStarted = true;
+                yield* Deferred.succeed(snapshotted, undefined);
+                yield* Deferred.await(releaseSnapshot);
+                return children;
+              })
+            : listAgentChildThreadIds(agentId),
+        );
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) =>
+        key === mainId && snapshotStarted
+          ? Deferred.succeed(forkWaiting, undefined).pipe(Effect.andThen(withLock(key, effect)))
+          : withLock(key, effect);
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      yield* Effect.gen(function* () {
+        const removal = yield* orchestrator
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-removal-fork-remove"),
+            threadId: mainId,
+            agent: null,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(snapshotted),
+          Fiber.join(removal).pipe(
+            Effect.andThen(Effect.die("Removal finished before snapshotting its children.")),
+          ),
+        );
+        const fork = yield* orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("agent-removal-fork-fork"),
+            sourceThreadId: childId,
+            targetThreadId: forkId,
+            sourcePoint: { type: "latest_stable" },
+            sideChat: true,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(forkWaiting),
+          Fiber.join(fork).pipe(
+            Effect.andThen(Effect.die("The fork wrote without waiting on the agent's main.")),
+          ),
+        );
+        yield* Deferred.succeed(releaseSnapshot, undefined);
+        yield* Fiber.join(removal);
+        yield* Fiber.join(fork);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            childSpy.mockRestore();
+            lockSpy.mockRestore();
+          }),
+        ),
+      );
+      const forked = yield* orchestrator.getThreadProjection(forkId);
+      assert.isNull(forked.thread.agent ?? null);
+      assert.isNull(forked.thread.deletedAt);
+      for (const threadId of [mainId, childId, forkId]) {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.notEqual(projection.thread.agent?.id, agent.id);
+      }
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+    }),
+  );
+
+  it.effect(
+    "a fork that starts before its source joins an agent does not outlive that agent's removal",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const projectId = ProjectId.make("agent-removal-race");
+        yield* projects.create({
+          commandId: CommandId.make("agent-removal-race-project"),
+          projectId,
+          title: "Agent removal race",
+          workspaceRoot: "/work/agent-removal-race",
+        });
+        const mainId = ThreadId.make("agent-removal-race-main");
+        const sourceId = ThreadId.make("agent-removal-race-source");
+        const forkId = ThreadId.make("agent-removal-race-fork");
+        for (const threadId of [mainId, sourceId]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${threadId}-create`),
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            projectId,
+            title: `Session ${threadId}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        }
+        const agent: ThreadAgent = {
+          kind: "main",
+          id: ThreadAgentId.make("race-desk"),
+          name: "Race Desk",
+          purpose: "Ships releases",
+          instructions: "Never skip the changelog.",
+          accepts: "Release requests",
+          returns: "A version and its notes",
+          projectIds: [projectId],
+          routes: [],
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.agent.set",
+          commandId: CommandId.make("agent-removal-race-main-set"),
+          threadId: mainId,
+          agent,
+        });
+
+        // The fork's first look happens before the source is a child. Hold it there, join the
+        // source to the agent, and let removal snapshot. The fork then runs. It must not commit
+        // a child of this agent while that snapshot is held.
+        const forkReachedSource = yield* Deferred.make<void>();
+        const releaseSource = yield* Deferred.make<void>();
+        const snapshotted = yield* Deferred.make<void>();
+        const releaseSnapshot = yield* Deferred.make<void>();
+        const forkWaitingOnMain = yield* Deferred.make<void>();
+        const listAgentChildThreadIds = projections.listAgentChildThreadIds;
+        const { withLock } = executor;
+        let pausedForkSource = false;
+        let snapshotStarted = false;
+        const childSpy = vi
+          .spyOn(projections, "listAgentChildThreadIds")
+          .mockImplementation((agentId) =>
+            agentId === agent.id
+              ? Effect.gen(function* () {
+                  const children = yield* listAgentChildThreadIds(agentId);
+                  snapshotStarted = true;
+                  yield* Deferred.succeed(snapshotted, undefined);
+                  yield* Deferred.await(releaseSnapshot);
+                  return children;
+                })
+              : listAgentChildThreadIds(agentId),
+          );
+        const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+          key,
+          effect,
+        ) => {
+          if (key === sourceId && !pausedForkSource) {
+            pausedForkSource = true;
+            return Deferred.succeed(forkReachedSource, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSource)),
+              Effect.andThen(withLock(key, effect)),
+            );
+          }
+          return key === mainId && snapshotStarted
+            ? Deferred.succeed(forkWaitingOnMain, undefined).pipe(
+                Effect.andThen(withLock(key, effect)),
+              )
+            : withLock(key, effect);
+        };
+        const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+        const outcome = yield* Effect.gen(function* () {
+          const fork = yield* orchestrator
+            .dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make("agent-removal-race-fork"),
+              sourceThreadId: sourceId,
+              targetThreadId: forkId,
+              sourcePoint: { type: "latest_stable" },
+              sideChat: true,
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(forkReachedSource),
+            Fiber.join(fork).pipe(
+              Effect.andThen(Effect.die("The fork finished before it tried to lock its source.")),
+            ),
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-removal-race-child-set"),
+            threadId: sourceId,
+            agent: { kind: "child", id: agent.id },
+          });
+          const removal = yield* orchestrator
+            .dispatch({
+              type: "thread.agent.set",
+              commandId: CommandId.make("agent-removal-race-remove"),
+              threadId: mainId,
+              agent: null,
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(snapshotted),
+            Fiber.join(removal).pipe(
+              Effect.andThen(Effect.die("Removal finished before snapshotting its children.")),
+            ),
+          );
+          yield* Deferred.succeed(releaseSource, undefined);
+          const duringRemoval = yield* Effect.raceFirst(
+            Deferred.await(forkWaitingOnMain).pipe(Effect.as("waited" as const)),
+            Fiber.join(fork).pipe(Effect.as("committed" as const)),
+          );
+          yield* Deferred.succeed(releaseSnapshot, undefined);
+          yield* Fiber.join(removal);
+          if (duringRemoval === "waited") yield* Fiber.join(fork);
+          return duringRemoval;
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              childSpy.mockRestore();
+              lockSpy.mockRestore();
+            }),
+          ),
+        );
+        const forked = yield* orchestrator.getThreadProjection(forkId);
+        assert.deepEqual(
+          { whileRemovalHeldMain: outcome, forkAgent: forked.thread.agent ?? null },
+          { whileRemovalHeldMain: "waited", forkAgent: null },
+        );
+        assert.isNull(forked.thread.deletedAt);
+        for (const threadId of [mainId, sourceId, forkId]) {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.notEqual(projection.thread.agent?.id, agent.id);
+        }
+        assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+      }),
+  );
+
+  // Fork M from T, make M the main, and make T a child. Forking T retries as
+  // main then source. Takeover onto T used to lock T, then M. Pause on that
+  // cross: joining both waits forever, so a target-first run is recorded as
+  // still suspended and fails.
+  it.effect("a fork of an agent's ancestor does not deadlock a takeover onto that ancestor", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const projectId = ProjectId.make("agent-takeover-fork");
+      const sourceId = ThreadId.make("agent-takeover-fork-source");
+      const mainId = ThreadId.make("agent-takeover-fork-main");
+      const forkId = ThreadId.make("agent-takeover-fork-next");
+      yield* projects.create({
+        commandId: CommandId.make("agent-takeover-fork-project"),
+        projectId,
+        title: "Agent takeover fork",
+        workspaceRoot: "/work/agent-takeover-fork",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("agent-takeover-fork-source-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: sourceId,
+        projectId,
+        title: "Source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      // An ordinary fork needs a finished run. A side chat would be refused as an agent main.
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const runId = RunId.make("agent-takeover-fork-run");
+      const messageId = MessageId.make("agent-takeover-fork-message");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("agent-takeover-fork-run"),
+            type: "run.created",
+            threadId: sourceId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId: sourceId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("agent-takeover-fork-message"),
+            type: "message.updated",
+            threadId: sourceId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId: sourceId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text: "Ship the release",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const sourcePoint = { type: "run" as const, runId };
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("agent-takeover-fork-main-fork"),
+        sourceThreadId: sourceId,
+        targetThreadId: mainId,
+        sourcePoint,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("takeover-desk"),
+        name: "Takeover Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-main-set"),
+        threadId: mainId,
+        agent,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-child-set"),
+        threadId: sourceId,
+        agent: { kind: "child", id: agent.id },
+      });
+
+      const forkHoldsMain = yield* Deferred.make<void>();
+      const releaseFork = yield* Deferred.make<void>();
+      const takeoverHoldsTarget = yield* Deferred.make<void>();
+      const releaseTakeover = yield* Deferred.make<void>();
+      const takeoverQueuedOnMain = yield* Deferred.make<void>();
+      const forkWaitingForTarget = yield* Deferred.make<void>();
+      const released = yield* Ref.make(false);
+      const withLock = executor.withLock;
+      let mainEntries = 0;
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) => {
+        if (key === mainId) {
+          mainEntries += 1;
+          if (mainEntries === 1) {
+            return withLock(
+              key,
+              Deferred.succeed(forkHoldsMain, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFork)),
+                Effect.andThen(effect),
+              ),
+            );
+          }
+          return Deferred.succeed(takeoverQueuedOnMain, undefined).pipe(
+            Effect.andThen(withLock(key, effect)),
+          );
+        }
+        if (key !== sourceId) return withLock(key, effect);
+        return Ref.get(released).pipe(
+          Effect.flatMap((isReleased) => {
+            if (!isReleased && mainEntries >= 1) {
+              return withLock(
+                key,
+                Deferred.succeed(takeoverHoldsTarget, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseTakeover)),
+                  Effect.andThen(effect),
+                ),
+              );
+            }
+            if (!isReleased) return withLock(key, effect);
+            return Deferred.isDone(forkWaitingForTarget).pipe(
+              Effect.flatMap((done) =>
+                (done ? Effect.void : Deferred.succeed(forkWaitingForTarget, undefined)).pipe(
+                  Effect.andThen(withLock(key, effect)),
+                ),
+              ),
+            );
+          }),
+        );
+      };
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      const outcome = yield* Effect.gen(function* () {
+        const forkFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("agent-takeover-fork-race"),
+            sourceThreadId: sourceId,
+            targetThreadId: forkId,
+            sourcePoint,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(forkHoldsMain),
+          Fiber.join(forkFiber).pipe(
+            Effect.andThen(Effect.die("The fork finished before it held the agent's main.")),
+          ),
+        );
+        const takeoverFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-takeover-fork-takeover"),
+            threadId: sourceId,
+            agent,
+            takeOver: true,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const order = yield* Effect.raceFirst(
+          Deferred.await(takeoverHoldsTarget).pipe(Effect.as("target-first" as const)),
+          Deferred.await(takeoverQueuedOnMain).pipe(Effect.as("main-first" as const)),
+        );
+        yield* Ref.set(released, true);
+        yield* Deferred.succeed(releaseFork, undefined);
+        yield* Deferred.succeed(releaseTakeover, undefined);
+        if (order === "main-first") {
+          yield* Fiber.join(forkFiber);
+          yield* Fiber.join(takeoverFiber);
+          return { order, forkStillRunning: false, takeoverStillRunning: false };
+        }
+        // Each side has asked for the lock the other holds. Joining would hang.
+        yield* Effect.all(
+          [Deferred.await(forkWaitingForTarget), Deferred.await(takeoverQueuedOnMain)],
+          { concurrency: 2 },
+        );
+        const forkPoll = forkFiber.pollUnsafe();
+        const takeoverPoll = takeoverFiber.pollUnsafe();
+        // Recorded above. Interrupt so the crossed locks do not outlive the failure.
+        yield* Effect.all([Fiber.interrupt(forkFiber), Fiber.interrupt(takeoverFiber)], {
+          concurrency: 2,
+        });
+        return {
+          order,
+          forkStillRunning: forkPoll === undefined,
+          takeoverStillRunning: takeoverPoll === undefined,
+        };
+      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+      assert.deepEqual(outcome, {
+        order: "main-first",
+        forkStillRunning: false,
+        takeoverStillRunning: false,
+      });
+      const source = yield* orchestrator.getThreadProjection(sourceId);
+      const main = yield* orchestrator.getThreadProjection(mainId);
+      const created = yield* orchestrator.getThreadProjection(forkId);
+      assert.equal(source.thread.agent?.kind, "main");
+      assert.equal(source.thread.agent?.id, agent.id);
+      assert.equal(main.thread.agent?.kind, "child");
+      assert.equal(main.thread.lineage.parentThreadId, sourceId);
+      assert.equal(created.thread.agent?.kind, "child");
+      assert.equal(created.thread.agent?.id, agent.id);
+      assert.equal(created.thread.lineage.parentThreadId, sourceId);
+      assert.deepEqual(
+        (yield* orchestrator.listAgentMainThreads()).map((thread) => thread.id),
+        [sourceId],
+      );
+      // This layer is shared. Leave no main behind for the next test.
+      yield* orchestrator.dispatch({
+        type: "thread.agent.set",
+        commandId: CommandId.make("agent-takeover-fork-remove"),
+        threadId: sourceId,
+        agent: null,
+      });
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+    }),
+  );
+
+  it.effect("force-deleting a project refuses an agent change until every thread is gone", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const projectId = ProjectId.make("agent-delete-cascade");
+      const olderId = ThreadId.make("agent-delete-cascade-older");
+      const newerId = ThreadId.make("agent-delete-cascade-newer");
+      yield* projects.create({
+        commandId: CommandId.make("agent-delete-cascade-project"),
+        projectId,
+        title: "Agent delete cascade",
+        workspaceRoot: "/work/agent-delete-cascade",
+      });
+      for (const threadId of [olderId, newerId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: `Session ${threadId}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      const deleteStarted = yield* Deferred.make<void>();
+      const releaseDelete = yield* Deferred.make<void>();
+      const agentSetQueued = yield* Deferred.make<void>();
+      const commitCommand = eventSink.commitCommand;
+      const withDeletionLock = executor.withDeletionLock;
+      let pausedDelete = false;
+      let deletionRequests = 0;
+      const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((input) =>
+        input.commandType === "thread.delete" && !pausedDelete
+          ? Effect.sync(() => {
+              pausedDelete = true;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(deleteStarted, undefined)),
+              Effect.andThen(Deferred.await(releaseDelete)),
+              Effect.andThen(commitCommand(input)),
+            )
+          : commitCommand(input),
+      );
+      const observeDeletion: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withDeletionLock"] =
+        (effect) => {
+          deletionRequests += 1;
+          return deletionRequests === 2
+            ? Deferred.succeed(agentSetQueued, undefined).pipe(
+                Effect.andThen(withDeletionLock(effect)),
+              )
+            : withDeletionLock(effect);
+        };
+      const deletionSpy = vi
+        .spyOn(executor, "withDeletionLock")
+        .mockImplementation(observeDeletion);
+      const outcome = yield* Effect.gen(function* () {
+        const deleteFiber = yield* projects
+          .delete({
+            commandId: CommandId.make("agent-delete-cascade-delete"),
+            projectId,
+            force: true,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          Deferred.await(deleteStarted),
+          Fiber.join(deleteFiber).pipe(
+            Effect.andThen(Effect.die("Project deletion finished before its first thread delete.")),
+          ),
+        );
+        const agentFiber = yield* orchestrator
+          .dispatch({
+            type: "thread.agent.set",
+            commandId: CommandId.make("agent-delete-cascade-set"),
+            threadId: olderId,
+            agent,
+          })
+          .pipe(
+            Effect.match({
+              onFailure: () => "refused" as const,
+              onSuccess: () => "accepted" as const,
+            }),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        yield* Effect.raceFirst(
+          Deferred.await(agentSetQueued),
+          Fiber.join(agentFiber).pipe(
+            Effect.andThen(
+              Effect.die("The agent change ran before the project cascade released its lock."),
+            ),
+          ),
+        );
+        yield* Deferred.succeed(releaseDelete, undefined);
+        const deletedProject = yield* Fiber.join(deleteFiber);
+        const agentSet = yield* Fiber.join(agentFiber);
+        return { deletedProject, agentSet };
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            commitSpy.mockRestore();
+            deletionSpy.mockRestore();
+          }),
+        ),
+      );
+      assert.isNotNull(outcome.deletedProject.deletedAt);
+      assert.equal(outcome.agentSet, "refused");
+      for (const threadId of [olderId, newerId]) {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNotNull(projection.thread.deletedAt);
+        assert.notEqual(projection.thread.agent?.kind, "main");
+      }
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
     }),
   );
 });
@@ -13411,6 +14106,136 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         error.message,
         "Only a No project thread with its own folder can become a project.",
       );
+    }),
+  );
+});
+
+it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
+  it.effect("keeps one lasting main thread per agent and moves it only on request", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const projectId = ProjectId.make("agents-project");
+      yield* projects.create({
+        commandId: CommandId.make("agents-project-create"),
+        projectId,
+        title: "Agents",
+        workspaceRoot: yield* fileSystem.makeTempDirectoryScoped(),
+      });
+      const [mainId, childId, otherId] = (["main", "child", "other"] as const).map((name) =>
+        ThreadId.make(`agents-${name}`),
+      ) as [ThreadId, ThreadId, ThreadId];
+      for (const threadId of [mainId, childId, otherId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: `Session ${threadId}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      let count = 0;
+      const commandId = () => CommandId.make(`agents-command-${++count}`);
+      const setAgent = (threadId: ThreadId, agent: ThreadAgent | null, takeOver?: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.agent.set",
+          commandId: commandId(),
+          threadId,
+          agent,
+          ...(takeOver === undefined ? {} : { takeOver }),
+        });
+      const refusal = (effect: ReturnType<typeof orchestrator.dispatch>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => String("cause" in error ? error.cause : error)),
+        );
+      const agent: ThreadAgent = {
+        kind: "main",
+        id: ThreadAgentId.make("release-desk"),
+        name: "Release Desk",
+        purpose: "Ships releases",
+        instructions: "Never skip the changelog.",
+        accepts: "Release requests",
+        returns: "A version and its notes",
+        projectIds: [projectId],
+        routes: [],
+      };
+      const child: ThreadAgent = { kind: "child", id: agent.id };
+
+      assert.match(yield* refusal(setAgent(childId, child)), /There is no agent/);
+      yield* setAgent(mainId, agent);
+      yield* setAgent(childId, child);
+
+      const main = yield* orchestrator.getThreadShell(mainId);
+      assert.equal(main?.title, "AGENT_RELEASE_DESK");
+      assert.isNotNull(main?.pinnedAt ?? null);
+      assert.isNotNull(main?.autoSettleDisabledAt ?? null);
+      const { instructions: _instructions, ...summary } = agent;
+      assert.deepEqual(main?.agent, summary);
+      assert.deepEqual((yield* orchestrator.getThreadShell(childId))?.agent, child);
+
+      assert.match(yield* refusal(setAgent(otherId, agent)), /already used/);
+      assert.match(
+        yield* refusal(
+          setAgent(mainId, {
+            ...agent,
+            routes: [{ when: "billing", agentId: ThreadAgentId.make("nobody") }],
+          }),
+        ),
+        /There is no agent "nobody"/,
+      );
+      for (const type of ["thread.settle", "thread.archive", "thread.delete"] as const) {
+        assert.match(
+          yield* refusal(orchestrator.dispatch({ type, commandId: commandId(), threadId: mainId })),
+          /main thread of the agent "Release Desk"/,
+        );
+      }
+      const projectDeletion = yield* projects
+        .delete({ commandId: commandId(), projectId, force: true })
+        .pipe(Effect.flip);
+      assert.match(projectDeletion.message, /Release Desk/);
+
+      yield* setAgent(otherId, agent, true);
+      assert.deepEqual(
+        (yield* orchestrator.listAgentMainThreads()).map((thread) => [thread.id, thread.agent]),
+        [[otherId, agent]],
+      );
+      const previous = yield* orchestrator.getThreadShell(mainId);
+      assert.deepEqual(previous?.agent, child);
+      assert.equal(previous?.title, "Previous AGENT_RELEASE_DESK");
+      assert.isNull(previous?.autoSettleDisabledAt ?? null);
+      assert.isNull(previous?.pinnedAt ?? null);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: commandId(),
+        threadId: mainId,
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: commandId(),
+        threadId: childId,
+      });
+      yield* setAgent(otherId, null);
+      assert.isUndefined((yield* orchestrator.getThreadShell(otherId))?.agent);
+      // A later agent with the same ID starts without the removed one's threads.
+      for (const threadId of [mainId, childId]) {
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.agent);
+      }
+      assert.isEmpty(yield* orchestrator.listAgentMainThreads());
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: commandId(),
+        threadId: otherId,
+      });
     }),
   );
 });

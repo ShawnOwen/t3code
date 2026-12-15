@@ -71,6 +71,8 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readAgentMainThreads: () => [],
+  readEnvironmentSupportsThreadAgents: () => true,
   readEnvironmentSupportsThreadProjectMove: () => state.moveSupported,
   readEnvironmentSupportsThreadProjectMoveFromScratch: () => state.scratchMoveSupported,
   readThreadShell: () => ({
@@ -148,6 +150,9 @@ vi.mock("./useSettings", () => ({
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
+}));
+vi.mock("./useThreadAgentActions", () => ({
+  useThreadAgentActions: () => async (_thread: unknown, action: string) => recordEffect(action),
 }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,

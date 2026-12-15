@@ -506,6 +506,26 @@ describe("remote thread lifecycle commands", () => {
       }),
   );
 
+  it.effect("does not show an agent change before the server saves it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const before = h.registry.get(h.visibleAtom);
+      const result = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.setAgent.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, agent: { kind: "child", id: "ops" } },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const request = yield* Queue.take(h.requests);
+      expect(h.registry.get(h.visibleAtom)).toBe(before);
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      expect((yield* Fiber.join(result))._tag).toBe("Success");
+    }),
+  );
+
   it.effect("restamps snoozedAt when re-snoozing to the same wake time", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

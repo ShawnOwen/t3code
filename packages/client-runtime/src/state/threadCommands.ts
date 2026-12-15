@@ -53,6 +53,7 @@ import {
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
+  setThreadAgent,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -322,6 +323,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: setThreadAutoSettle,
+      scheduler,
+      concurrency,
+    }),
+    setAgent: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-agent",
+      execute: setThreadAgent,
       scheduler,
       concurrency,
     }),
