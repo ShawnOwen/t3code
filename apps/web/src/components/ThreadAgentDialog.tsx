@@ -33,6 +33,7 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { agentNameFromTitle } from "../threadAgents";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { resolveThreadAgentDialogProfile } from "./ThreadAgentDialog.logic";
 import { scheduledTaskDefaultModel } from "./settings/scheduledTasksSettings.logic";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -76,8 +77,13 @@ export function ThreadAgentDialogHost() {
 function ThreadAgentDialog(request: Request) {
   const { profileFrom } = request;
   // Thread lists leave the instructions out, so an existing profile comes from its thread.
-  const stored = useQuietThreadProjection(profileFrom)?.projection.thread.agent;
-  const profile = stored?.kind === "main" ? stored : null;
+  const detail = useQuietThreadProjection(profileFrom);
+  const profileState = resolveThreadAgentDialogProfile({
+    profileRequested: profileFrom !== null,
+    detailLoaded: detail !== null,
+    agent: detail?.projection.thread.agent,
+  });
+  const profile = profileState.status === "ready" ? profileState.profile : null;
   const editing = profileFrom !== null && profileFrom.threadId === request.thread?.id;
   return (
     <Dialog
@@ -111,12 +117,25 @@ function ThreadAgentDialog(request: Request) {
             )}
           </DialogDescription>
         </DialogHeader>
-        {profileFrom !== null && profile === null ? (
+        {profileState.status === "loading" ? (
           <DialogPanel>
             <p role="status" className="text-sm text-muted-foreground">
               <T>Loading agent…</T>
             </p>
           </DialogPanel>
+        ) : profileState.status === "missing" ? (
+          <>
+            <DialogPanel>
+              <p role="status" className="text-sm text-muted-foreground">
+                <T>This thread is not an agent's main thread.</T>
+              </p>
+            </DialogPanel>
+            <DialogFooter>
+              <Button variant="outline" onClick={close}>
+                <T>Close</T>
+              </Button>
+            </DialogFooter>
+          </>
         ) : (
           <ThreadAgentForm {...request} profile={profile} editing={editing} />
         )}
