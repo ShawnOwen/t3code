@@ -9,7 +9,7 @@ const cliLocations = ["/opt/homebrew/bin/lpass", "/usr/local/bin/lpass", "/usr/b
 // The browser extension and this CLI keep separate sessions. A signed-in extension does not sign in the CLI.
 const signedOutMessage =
   "LastPass CLI on this Mac is signed out. This menu uses the CLI, not the browser extension, " +
-  "which keeps its own sign-in. Sign in to the CLI in Terminal (lpass login --trust), then try again.";
+  "which keeps its own sign-in. Sign in to the CLI in Terminal (lpass login --trust YOUR_EMAIL), then try again.";
 
 type CliFailure = "signed_out" | "timeout" | "failed";
 
