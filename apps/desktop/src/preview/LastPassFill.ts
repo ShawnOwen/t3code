@@ -6,24 +6,55 @@ import { dialog, type BrowserWindow, type WebContents } from "electron";
 
 const cliLocations = ["/opt/homebrew/bin/lpass", "/usr/local/bin/lpass", "/usr/bin/lpass"];
 
-function readLastPass(executable: string, args: string[]): Promise<string> {
+// The browser extension and this CLI keep separate sessions. A signed-in extension does not sign in the CLI.
+const signedOutMessage =
+  "LastPass CLI on this Mac is signed out. This menu uses the CLI, not the browser extension, " +
+  "which keeps its own sign-in. Sign in to the CLI in Terminal (lpass login --trust), then try again.";
+
+type CliFailure = "signed_out" | "timeout" | "failed";
+
+const failureMessages: Record<CliFailure, string> = {
+  signed_out: signedOutMessage,
+  timeout: "LastPass CLI did not answer in time. Try again.",
+  failed: "LastPass CLI could not read the vault.",
+};
+
+function cliError(kind: CliFailure): Error & { readonly kind: CliFailure } {
+  return Object.assign(new Error(failureMessages[kind]), { kind });
+}
+
+function failureOf(error: unknown): CliFailure | undefined {
+  const kind = (error as { kind?: unknown } | null)?.kind;
+  return kind === "signed_out" || kind === "timeout" || kind === "failed" ? kind : undefined;
+}
+
+function runLastPass(executable: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
       executable,
       args,
-      { timeout: 5000, maxBuffer: 1024 * 1024 },
+      { timeout: 15000, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
-        if (error)
-          reject(
-            new Error(
-              "LastPass could not read its local vault. Unlock or sign in to LastPass CLI.",
-            ),
-          );
-        else resolve(stdout);
+        // Never pass the CLI's own output on: it can name the account or an entry.
+        if (!error) resolve(stdout);
+        else reject(cliError(error.killed ? "timeout" : "failed"));
       },
     );
   });
 }
+
+/** `lpass status --quiet` exits 0 only while the CLI agent holds the vault key. It prints and starts nothing. */
+async function requireSignedIn(executable: string): Promise<void> {
+  try {
+    await runLastPass(executable, ["status", "--quiet"]);
+  } catch (error) {
+    if (failureOf(error) === "timeout") throw error;
+    throw cliError("signed_out");
+  }
+}
+
+// `auto` refreshes the local copy when it is old, so a password changed in the vault is not filled from a stale copy.
+const sync = "--sync=auto";
 
 export function lastPassMenuItem(
   wc: WebContents,
@@ -44,9 +75,10 @@ export function lastPassMenuItem(
         return;
       const frame = wc.mainFrame;
       void (async () => {
-        const listing = await readLastPass(executable, [
+        await requireSignedIn(executable);
+        const listing = await runLastPass(executable, [
           "ls",
-          "--sync=no",
+          sync,
           "--format",
           "%ai\t%au\t%al\t%an",
         ]);
@@ -74,7 +106,7 @@ export function lastPassMenuItem(
           return;
 
         const password = (
-          await readLastPass(executable, ["show", "--sync=no", "--password", chosen.id])
+          await runLastPass(executable, ["show", sync, "--password", chosen.id])
         ).replace(/\n$/, "");
         if (!password || wc.isDestroyed() || wc.mainFrame !== frame || wc.getURL() !== page.href)
           return;

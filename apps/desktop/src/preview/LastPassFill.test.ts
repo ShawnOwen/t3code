@@ -37,7 +37,7 @@ describe("LastPass fill", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     execFile.mockImplementation((_executable, args, _options, callback) => {
-      callback(null, args[0] === "ls" ? fixture : "fixture-password\n");
+      callback(null, args[0] === "ls" ? fixture : args[0] === "status" ? "" : "fixture-password\n");
     });
   });
 
@@ -50,7 +50,8 @@ describe("LastPass fill", () => {
       "Cancel",
       "1. owner@example.test (Test account)",
     ]);
-    expect(execFile.mock.calls[1]?.[1]).toEqual(["show", "--sync=no", "--password", "12"]);
+    expect(execFile.mock.calls.map((call) => call[1][0])).toEqual(["status", "ls", "show"]);
+    expect(execFile.mock.calls[2]?.[1]).toEqual(["show", "--sync=auto", "--password", "12"]);
     expect(showErrorBox).not.toHaveBeenCalled();
   });
 
@@ -62,7 +63,34 @@ describe("LastPass fill", () => {
     });
     preview.click();
     await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledOnce());
-    expect(execFile).toHaveBeenCalledOnce();
+    expect(execFile).toHaveBeenCalledTimes(2);
     expect(preview.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  });
+
+  it("says the CLI is signed out and reads nothing when it has no session", async () => {
+    execFile.mockImplementation((_executable, args, _options, callback) => {
+      callback(
+        args[0] === "status" ? Object.assign(new Error("exit 1"), { killed: false }) : null,
+        "",
+      );
+    });
+    const preview = start();
+    preview.click();
+    await vi.waitFor(() => expect(showErrorBox).toHaveBeenCalledOnce());
+    expect(execFile).toHaveBeenCalledOnce();
+    expect(showErrorBox.mock.calls[0]?.[1]).toMatch(/CLI on this Mac is signed out/);
+    expect(showMessageBox).not.toHaveBeenCalled();
+    expect(preview.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  });
+
+  it("reports a timeout without passing on the CLI's own output", async () => {
+    execFile.mockImplementation((_executable, args, _options, callback) => {
+      if (args[0] === "status") callback(null, "");
+      else callback(Object.assign(new Error("account-name@example.test"), { killed: true }), "");
+    });
+    const preview = start();
+    preview.click();
+    await vi.waitFor(() => expect(showErrorBox).toHaveBeenCalledOnce());
+    expect(showErrorBox.mock.calls[0]?.[1]).toBe("LastPass CLI did not answer in time. Try again.");
   });
 });
