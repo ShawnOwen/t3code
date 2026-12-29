@@ -1325,21 +1325,22 @@ function promptResponseFromXAi(
 function xAiPromptFailure(
   notification: XAiPromptCompleteNotification,
 ): EffectAcpErrors.AcpRequestError | null {
+  const agentResult = nonEmptyString(notification.agentResult);
+  const cause =
+    agentResult === undefined ? {} : { cause: new XAiPromptFailureText({ message: agentResult }) };
   if (notification.stopReason === "rate_limit") {
     return new EffectAcpErrors.AcpRequestError({
       code: xAiRateLimitedErrorCode,
       errorMessage: "Grok usage limit reached. Try again later.",
+      ...cause,
     });
   }
   if (notification.stopReason === "error") {
-    const agentResult = nonEmptyString(notification.agentResult);
     return new EffectAcpErrors.AcpRequestError({
       code: -32603,
       errorMessage: "Grok ended the turn with an error.",
       operation: "receive-response",
-      ...(agentResult === undefined
-        ? {}
-        : { cause: new XAiPromptFailureText({ message: agentResult }) }),
+      ...cause,
     });
   }
   return null;
