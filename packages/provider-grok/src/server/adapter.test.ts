@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { GrokSettings } from "../settings.ts";
 import { makeGrokAcpAdapterFlavor, makeGrokAdapterV2 } from "./adapter.ts";
+import { XAiPromptFailureText, xAiRateLimitedErrorCode } from "./xaiAcpExtension.ts";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
@@ -40,6 +42,33 @@ const layerTest = Layer.mergeAll(
   SecureRandom.layerWebCrypto,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
 );
+
+it("keeps Grok's limit text and tells a full model from a used-up allowance", () => {
+  const promptFailure = makeGrokAcpAdapterFlavor(
+    { makeRuntime: () => Effect.never } as unknown as Parameters<
+      typeof makeGrokAcpAdapterFlavor
+    >[0],
+    "/home/ada",
+  ).promptFailure!;
+  const limit = (text?: string) => {
+    const { class: failureClass, message } = promptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: xAiRateLimitedErrorCode,
+        errorMessage: "Grok usage limit reached. Try again later.",
+        ...(text === undefined ? {} : { cause: new XAiPromptFailureText({ message: text }) }),
+      }),
+    );
+    return [failureClass, message];
+  };
+  const full =
+    "429 resource-exhausted: The model is currently at capacity due to high demand. Please try again in a few minutes";
+  assert.deepEqual(limit(full), ["provider_error", full]);
+  assert.deepEqual(limit("Weekly usage limit reached."), [
+    "usage_limit",
+    "Weekly usage limit reached.",
+  ]);
+  assert.deepEqual(limit(), ["usage_limit", "Grok usage limit reached. Try again later."]);
+});
 
 const DEFAULT_GROK_SETTINGS = Schema.decodeSync(GrokSettings)({});
 const instanceId = ProviderInstanceId.make("grok");

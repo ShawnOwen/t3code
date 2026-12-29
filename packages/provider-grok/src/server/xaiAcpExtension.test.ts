@@ -1353,12 +1353,14 @@ describe("XAiAcpExtension", () => {
       yield* promptCompleteHandler!({
         sessionId: "root-session",
         stopReason: "rate_limit",
+        agentResult: "The model is currently at capacity due to high demand.",
       });
       const error = yield* Fiber.join(promptFiber).pipe(Effect.flip);
       expect(error).toMatchObject({
         _tag: "AcpRequestError",
         code: -32003,
         errorMessage: "Grok usage limit reached. Try again later.",
+        cause: { message: "The model is currently at capacity due to high demand." },
       });
     }),
   );

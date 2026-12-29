@@ -430,19 +430,22 @@ export function makeGrokAcpAdapterFlavor(
     permissionDisposition: (policy, request) =>
       grokLaunchRuntimeMode(policy) === "auto" ? "ask" : acpPermissionDisposition(policy, request),
     approvalOptions: grokApprovalOptions,
-    promptFailure: (cause) =>
-      makeProviderFailure({
+    promptFailure: (cause) => {
+      if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
+      const message = isXAiPromptFailureText(cause.cause)
+        ? cause.cause.message
+        : cause.errorMessage;
+      return makeProviderFailure({
         cause,
-        ...(isAcpRequestError(cause)
-          ? {
-              message: isXAiPromptFailureText(cause.cause)
-                ? cause.cause.message
-                : cause.errorMessage,
-              code: String(cause.code),
-              class: cause.code === xAiRateLimitedErrorCode ? "usage_limit" : "provider_error",
-            }
-          : { class: "provider_error" }),
-      }),
+        message,
+        code: String(cause.code),
+        // Grok sends the same code when a model is briefly full, which spends no allowance.
+        class:
+          cause.code === xAiRateLimitedErrorCode && !/\bat capacity\b/i.test(message)
+            ? "usage_limit"
+            : "provider_error",
+      });
+    },
     registerExtensions: registerGrokAcpExtensions,
     extractSubagentUpdate: extractXAiAcpSubagentUpdate,
     extractSubagentEndNotice: extractXAiAcpSubagentEndNotice,
