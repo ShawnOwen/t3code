@@ -66,6 +66,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
+  useAgentMainThreads,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -73,6 +74,7 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
+import { agentMainOf, threadAgentRouteTargets, threadSessionKind } from "../../threadAgents";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -501,6 +503,7 @@ export function ThreadRelationshipsPanel(props: {
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
+  const agentMains = useAgentMainThreads();
   const archived = useArchivedThreadSnapshots([props.environmentId]);
   const archivedShells = archived.snapshots.find(
     (entry) => entry.environmentId === props.environmentId,
@@ -509,6 +512,7 @@ export function ThreadRelationshipsPanel(props: {
     projection?.thread ??
     relationshipShells.find((thread) => thread.id === props.threadId) ??
     archivedShells?.find((thread) => thread.id === props.threadId);
+  const currentShell = useQuietThreadShell(ref);
   const parentThreadId =
     currentThread?.forkedFrom?.type === "run"
       ? currentThread.forkedFrom.threadId
@@ -677,6 +681,12 @@ export function ThreadRelationshipsPanel(props: {
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
 
+  const owningAgent = currentShell === null ? null : agentMainOf(currentShell, agentMains);
+  const routeTargets =
+    currentShell === null ? [] : threadAgentRouteTargets(currentShell, agentMains);
+  const sessionKind = currentShell === null ? null : threadSessionKind(currentShell);
+  const routingChainVisible =
+    sessionKind === "durable" || sessionKind === "agent-session" || owningAgent !== null;
   const lineageVisible =
     props.showLineage &&
     (related.length > 0 ||
@@ -686,6 +696,7 @@ export function ThreadRelationshipsPanel(props: {
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
       delegatedFrom !== undefined ||
+      routingChainVisible ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
@@ -1075,7 +1086,8 @@ export function ThreadRelationshipsPanel(props: {
             related.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
-            delegatedFrom !== undefined
+            delegatedFrom !== undefined ||
+            routingChainVisible
           }
           data-thread-relationships-panel
           actions={
@@ -1104,6 +1116,87 @@ export function ThreadRelationshipsPanel(props: {
             ) : null
           }
         >
+          {routingChainVisible ? (
+            <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
+              <li className="px-1 py-0.5 text-xs text-muted-foreground">
+                <T>This session</T>
+                {sessionKind === "durable" ? (
+                  <>
+                    {" · "}
+                    <T>Durable</T>
+                  </>
+                ) : (
+                  <>
+                    {" · "}
+                    <T>Task</T>
+                  </>
+                )}
+              </li>
+              {owningAgent === null ? (
+                <li className="px-1 py-0.5 text-xs text-muted-foreground">
+                  <T>No owning durable agent</T>
+                </li>
+              ) : (
+                <li className="px-1 py-0.5 text-xs">
+                  <button
+                    type="button"
+                    className="cursor-pointer text-left hover:underline"
+                    onClick={() =>
+                      void navigate({
+                        to: "/$environmentId/$threadId",
+                        params: buildThreadRouteParams(
+                          scopeThreadRef(owningAgent.environmentId, owningAgent.id),
+                        ),
+                      })
+                    }
+                  >
+                    {gt("Owning agent {name} ({id})", {
+                      name: owningAgent.agent.name,
+                      id: owningAgent.agent.id,
+                    })}
+                  </button>
+                </li>
+              )}
+              {routeTargets.map((route) => {
+                const target = route.main;
+                if (target === null) {
+                  return (
+                    <li
+                      key={`${route.agentId}:${route.when}`}
+                      className="px-1 py-0.5 text-xs text-muted-foreground"
+                    >
+                      {gt("Missing route target {id} ({when})", {
+                        id: route.agentId,
+                        when: route.when,
+                      })}
+                    </li>
+                  );
+                }
+                return (
+                  <li key={`${route.agentId}:${route.when}`} className="px-1 py-0.5 text-xs">
+                    <button
+                      type="button"
+                      className="cursor-pointer text-left hover:underline"
+                      onClick={() =>
+                        void navigate({
+                          to: "/$environmentId/$threadId",
+                          params: buildThreadRouteParams(
+                            scopeThreadRef(target.environmentId, target.id),
+                          ),
+                        })
+                      }
+                    >
+                      {gt("Route {when} → {name} ({id})", {
+                        when: route.when,
+                        name: target.agent.name,
+                        id: target.agent.id,
+                      })}
+                    </button>
+                  </li>
+                );
+              })}
+            </ThreadLineageRowList>
+          ) : null}
           {delegatedFrom === undefined ? null : (
             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
               <DelegatedFromRow

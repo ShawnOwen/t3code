@@ -155,6 +155,9 @@ export function useThreadActionMenu(input: {
         : [];
     const items = buildThreadActionMenuItems({
       canMoveToProject: moveProjects.length > 0,
+      canConvertToAgent:
+        readEnvironmentSupportsThreadAgents(threadRef.environmentId) &&
+        thread.agent?.kind !== "main",
       agentItems: readEnvironmentSupportsThreadAgents(threadRef.environmentId)
         ? buildThreadAgentMenuItems(thread, readAgentMainThreads())
         : [],
@@ -231,6 +234,13 @@ export function useThreadActionMenu(input: {
           failureToast(title, squashAtomCommandFailure(result));
         }
       };
+      if (action === "convert-to-agent") {
+        if (thread.pinnedAt == null) {
+          await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
+        }
+        await runThreadAgentAction(threadRef, "agent:setup");
+        return;
+      }
       switch (action) {
         case "find":
           onFind?.(threadRef);

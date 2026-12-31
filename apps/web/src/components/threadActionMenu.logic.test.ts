@@ -66,6 +66,16 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("puts Convert to agent beside Move to project", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canMoveToProject: true,
+      canConvertToAgent: true,
+    });
+    const ids = items.map((item) => item.id);
+    expect(ids.indexOf("convert-to-agent")).toBe(ids.indexOf("move-to-project") + 1);
+  });
+
   it("offers nothing that would end an agent's main thread", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

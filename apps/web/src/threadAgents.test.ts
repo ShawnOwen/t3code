@@ -12,6 +12,8 @@ import {
   resolveThreadAgentFilter,
   threadAgentFilterKey,
   threadAgentMains,
+  threadAgentRouteTargets,
+  threadSessionKind,
 } from "./threadAgents";
 
 const here = EnvironmentId.make("here");
@@ -77,6 +79,28 @@ describe("agent filter", () => {
       "here/removed-child",
       "there/ops-child",
     ]);
+    expect(matching("tasks")).toEqual([
+      "here/plain",
+      "here/titled",
+      "here/ops-child",
+      "here/removed-child",
+      "there/ops-child",
+    ]);
+  });
+
+  it("keeps only running durable mains in the durable filter", () => {
+    const running = {
+      ...main("Ops"),
+      runtime: { status: "running" },
+    } as EnvironmentThreadShell;
+    const idle = main("Billing");
+    const pool = [plain, running, idle, child("ops")];
+    const poolMains = threadAgentMains(pool);
+    expect(
+      pool
+        .filter((candidate) => matchesThreadAgentFilter(candidate, "durable", poolMains))
+        .map((candidate) => candidate.id),
+    ).toEqual(["Ops-main"]);
   });
 
   it("shows every session while the chosen agent is missing", () => {
@@ -84,6 +108,32 @@ describe("agent filter", () => {
     expect(resolveThreadAgentFilter(ops, mains)).toBe(ops);
     expect(resolveThreadAgentFilter(ops, [])).toBe("all");
     expect(resolveThreadAgentFilter("agents", [])).toBe("agents");
+    expect(resolveThreadAgentFilter("tasks", [])).toBe("tasks");
+    expect(resolveThreadAgentFilter("durable", [])).toBe("durable");
+  });
+});
+
+describe("session kind and routes", () => {
+  it("classifies durable mains, agent sessions, and tasks without an AGENT_ title", () => {
+    expect(threadSessionKind(main("Ops"))).toBe("durable");
+    expect(threadSessionKind(child("ops"))).toBe("agent-session");
+    expect(threadSessionKind(plain)).toBe("task");
+    expect(threadSessionKind(titled)).toBe("agent-session");
+  });
+
+  it("labels a missing route target instead of inventing a main thread", () => {
+    const routed = thread("Ops-main", {
+      kind: "main",
+      id: ThreadAgentId.make("ops"),
+      name: "Ops",
+      purpose: "",
+      accepts: "",
+      returns: "",
+      projectIds: [],
+      routes: [{ when: "needs billing", agentId: ThreadAgentId.make("billing") }],
+    });
+    const targets = threadAgentRouteTargets(routed, threadAgentMains([routed]));
+    expect(targets).toEqual([{ when: "needs billing", agentId: "billing", main: null }]);
   });
 });
 

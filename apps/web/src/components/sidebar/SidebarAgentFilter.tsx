@@ -44,9 +44,13 @@ export function SidebarAgentFilter({
                 ? gt("Agent: {name}", { name: chosen.agent.name })
                 : filter === "agents"
                   ? gt("Agents (only agents shown)")
-                  : filter === "none"
-                    ? gt("Agents (agents hidden)")
-                    : gt("Agents")
+                  : filter === "tasks"
+                    ? gt("Agents (tasks shown)")
+                    : filter === "durable"
+                      ? gt("Agents (running durable agents shown)")
+                      : filter === "none"
+                        ? gt("Agents (agents hidden)")
+                        : gt("Agents")
             }
             isActive={filter !== "all"}
           />
@@ -64,6 +68,12 @@ export function SidebarAgentFilter({
           </MenuRadioItem>
           <MenuRadioItem closeOnClick value="agents">
             <T>Agents only</T>
+          </MenuRadioItem>
+          <MenuRadioItem closeOnClick value="tasks">
+            <T>Tasks</T>
+          </MenuRadioItem>
+          <MenuRadioItem closeOnClick value="durable">
+            <T>Durable (running)</T>
           </MenuRadioItem>
           <MenuRadioItem closeOnClick value="none">
             <T>Hide agents</T>
