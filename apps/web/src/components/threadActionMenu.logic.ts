@@ -11,6 +11,7 @@ export type ThreadActionMenuId =
   | "filter-by-project"
   | "turn-into-project"
   | "move-to-project"
+  | "convert-to-agent"
   | "agent"
   | ThreadAgentActionId
   | "project-settings"
@@ -132,6 +133,8 @@ export interface ThreadActionMenuState {
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   readonly canMoveToProject?: boolean;
+  /** Convert a normal session into a durable agent. Hidden on an agent's main thread. */
+  readonly canConvertToAgent?: boolean;
   /** Empty where the server has no agents. */
   readonly agentItems?: ReadonlyArray<ContextMenuItem<ThreadAgentActionId>>;
   /** An agent's main thread stays open, so the server refuses anything that ends it. */
@@ -291,6 +294,15 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Move to project")),
             icon: "folder-tree",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canConvertToAgent && state.isAgentMain !== true
+      ? [
+          {
+            id: "convert-to-agent" as const,
+            label: resolve(msg("Convert to agent")),
+            icon: "bot",
           },
         ]
       : []),

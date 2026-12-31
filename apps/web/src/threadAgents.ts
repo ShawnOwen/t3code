@@ -1,4 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentThreadShell,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -14,7 +17,24 @@ export type ThreadAgentMainShell = EnvironmentThreadShell & {
 };
 
 type AgentThread = Pick<EnvironmentThreadShell, "environmentId" | "agent">;
-type TitledAgentThread = AgentThread & Pick<EnvironmentThreadShell, "title">;
+type TitledAgentThread = AgentThread &
+  Pick<EnvironmentThreadShell, "title"> & {
+    readonly runtime?: EnvironmentThreadShell["runtime"];
+  };
+
+export type ThreadSessionKind = "durable" | "agent-session" | "task";
+
+/** Identity may add `type` later. Read it when present; absence is valid. */
+export function threadAgentType(agent: ThreadAgentMainSummary): string | null {
+  const value = (agent as ThreadAgentMainSummary & { readonly type?: unknown }).type;
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+export function threadSessionKind(thread: TitledAgentThread): ThreadSessionKind {
+  if (thread.agent?.kind === "main") return "durable";
+  if (thread.agent?.kind === "child" || unsetAgentName(thread) !== null) return "agent-session";
+  return "task";
+}
 
 /** The main thread of each agent, by agent name. */
 export function threadAgentMains(
@@ -113,7 +133,7 @@ export function buildThreadAgentDirectory(
   };
 }
 
-/** Stored as is: "all", "agents", "none", or one agent's key. */
+/** Stored as is: "all", "agents", "tasks", "durable", "none", or one agent's key. */
 export type ThreadAgentFilter = string;
 
 export function threadAgentFilterKey(environmentId: EnvironmentId, agentId: string): string {
@@ -126,6 +146,8 @@ export function resolveThreadAgentFilter(
   mains: ReadonlyArray<ThreadAgentMainShell>,
 ): ThreadAgentFilter {
   return stored === "agents" ||
+    stored === "tasks" ||
+    stored === "durable" ||
     stored === "none" ||
     mains.some((main) => threadAgentFilterKey(main.environmentId, main.agent.id) === stored)
     ? stored
@@ -140,9 +162,37 @@ export function matchesThreadAgentFilter(
   if (filter === "all") return true;
   const main = agentMainOf(thread, mains);
   if (filter === "agents") return main !== null || unsetAgentName(thread) !== null;
+  if (filter === "tasks") return thread.agent?.kind !== "main";
+  if (filter === "durable") {
+    return thread.agent?.kind === "main" && threadRuntimeIsActive(thread.runtime);
+  }
   return filter === "none"
     ? main === null
     : main !== null && threadAgentFilterKey(main.environmentId, main.agent.id) === filter;
+}
+
+export interface ThreadAgentRouteTarget {
+  readonly when: string;
+  readonly agentId: string;
+  readonly main: ThreadAgentMainShell | null;
+}
+
+/** Downstream routes on a durable main. A missing target stays labeled and unlinked. */
+export function threadAgentRouteTargets(
+  thread: AgentThread,
+  mains: ReadonlyArray<ThreadAgentMainShell>,
+): ReadonlyArray<ThreadAgentRouteTarget> {
+  const main = agentMainOf(thread, mains);
+  if (main === null) return [];
+  return main.agent.routes.map((route) => ({
+    when: route.when,
+    agentId: route.agentId,
+    main:
+      mains.find(
+        (candidate) =>
+          candidate.environmentId === thread.environmentId && candidate.agent.id === route.agentId,
+      ) ?? null,
+  }));
 }
 
 export type ThreadAgentActionId =

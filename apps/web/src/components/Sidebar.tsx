@@ -2996,6 +2996,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canMoveToProject: moveProjects.length > 0,
+              canConvertToAgent:
+                serverConfigs.get(thread.environmentId)?.environment.capabilities.threadAgents ===
+                  true && thread.agent?.kind !== "main",
               agentItems:
                 serverConfigs.get(thread.environmentId)?.environment.capabilities.threadAgents ===
                 true
@@ -3045,6 +3048,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               moveThreadToProject(threadRef, thread.projectId, destination),
             );
           }
+          return;
+        }
+        if (clicked.value === "convert-to-agent") {
+          if (!isPinned) attemptPin(threadRef);
+          await runThreadAgentAction(threadRef, "agent:setup");
           return;
         }
         switch (clicked.value) {
@@ -3395,6 +3403,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }}
                     >
                       {gt("Needs approval")}
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={agentFilter === "agents"}
+                      onCheckedChange={(checked) => setAgentFilter(checked ? "agents" : "all")}
+                    >
+                      <T>Agents</T>
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={agentFilter === "tasks"}
+                      onCheckedChange={(checked) => setAgentFilter(checked ? "tasks" : "all")}
+                    >
+                      <T>Tasks</T>
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={agentFilter === "durable"}
+                      onCheckedChange={(checked) => setAgentFilter(checked ? "durable" : "all")}
+                    >
+                      <T>Durable (running)</T>
                     </MenuCheckboxItem>
                   </MenuPopup>
                 </Menu>
