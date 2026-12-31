@@ -1388,6 +1388,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         kind: "main",
         id: ThreadAgentId.make("release-desk"),
         name: "Release Desk",
+        type: "merger",
         purpose: "Ships releases",
         instructions: "Never skip the changelog.",
         accepts: "Release requests",
@@ -1528,6 +1529,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           kind: "main",
           id: ThreadAgentId.make("race-desk"),
           name: "Race Desk",
+          type: "builder",
           purpose: "Ships releases",
           instructions: "Never skip the changelog.",
           accepts: "Release requests",
@@ -1756,6 +1758,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         kind: "main",
         id: ThreadAgentId.make("takeover-desk"),
         name: "Takeover Desk",
+        type: "orchestrator",
         purpose: "Ships releases",
         instructions: "Never skip the changelog.",
         accepts: "Release requests",
@@ -1949,6 +1952,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         kind: "main",
         id: ThreadAgentId.make("release-desk"),
         name: "Release Desk",
+        type: "merger",
         purpose: "Ships releases",
         instructions: "Never skip the changelog.",
         accepts: "Release requests",
@@ -14161,6 +14165,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
         kind: "main",
         id: ThreadAgentId.make("release-desk"),
         name: "Release Desk",
+        type: "merger",
         purpose: "Ships releases",
         instructions: "Never skip the changelog.",
         accepts: "Release requests",
@@ -14175,7 +14180,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
       yield* setAgent(childId, child);
 
       const main = yield* orchestrator.getThreadShell(mainId);
-      assert.equal(main?.title, "AGENT_RELEASE_DESK");
+      assert.equal(main?.title, "Release Desk");
       assert.isNotNull(main?.pinnedAt ?? null);
       assert.isNotNull(main?.autoSettleDisabledAt ?? null);
       const { instructions: _instructions, ...summary } = agent;
@@ -14210,7 +14215,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
       );
       const previous = yield* orchestrator.getThreadShell(mainId);
       assert.deepEqual(previous?.agent, child);
-      assert.equal(previous?.title, "Previous AGENT_RELEASE_DESK");
+      assert.equal(previous?.title, "Previous Release Desk");
       assert.isNull(previous?.autoSettleDisabledAt ?? null);
       assert.isNull(previous?.pinnedAt ?? null);
       yield* orchestrator.dispatch({

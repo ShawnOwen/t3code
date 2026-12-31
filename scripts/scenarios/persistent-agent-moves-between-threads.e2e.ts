@@ -26,6 +26,8 @@ test(
     await expect(dialog.getByRole("button", "Create agent")).toBeDisabled();
     await app.screenshot("setup-empty");
     await dialog.getByLabel("Name", { exact: true }).fill("Release Desk");
+    await dialog.getByLabel("Type", { exact: true }).tap();
+    await screen.getByRole("option", "Merger").tap();
     await dialog.getByLabel("Purpose", { exact: true }).fill("Ships each release.");
     await dialog.getByLabel("Instructions", { exact: true }).fill("Never skip the changelog.");
     await dialog.getByLabel("Accepts", { exact: true }).fill("Release requests");

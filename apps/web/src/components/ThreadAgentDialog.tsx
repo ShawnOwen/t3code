@@ -11,9 +11,14 @@ import {
   type ProjectId,
   type ScopedThreadRef,
   THREAD_AGENT_INSTRUCTIONS_MAX_LENGTH,
+  THREAD_AGENT_TYPES,
   ThreadAgentId,
   type ThreadAgentMain,
+  type ThreadAgentType,
+  isThreadAgentType,
+  threadAgentTypeOf,
   threadAgentIdFromName,
+  threadAgentRepos,
   threadAgentTitle,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -33,7 +38,10 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { agentNameFromTitle } from "../threadAgents";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { resolveThreadAgentDialogProfile } from "./ThreadAgentDialog.logic";
+import {
+  resolveThreadAgentDialogProfile,
+  type ThreadAgentDialogProfile,
+} from "./ThreadAgentDialog.logic";
 import { scheduledTaskDefaultModel } from "./settings/scheduledTasksSettings.logic";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -155,7 +163,7 @@ function ThreadAgentForm({
   thread,
   profile,
   editing,
-}: Request & { readonly profile: ThreadAgentMain | null; readonly editing: boolean }) {
+}: Request & { readonly profile: ThreadAgentDialogProfile | null; readonly editing: boolean }) {
   const gt = useGT();
   const formId = useId();
   const router = useRouter();
@@ -175,6 +183,10 @@ function ThreadAgentForm({
 
   const [name, setName] = useState(
     () => profile?.name ?? agentNameFromTitle(thread?.title ?? "") ?? "",
+  );
+  const [type, setType] = useState<ThreadAgentType | "">(threadAgentTypeOf(profile ?? {}) ?? "");
+  const [reposText, setReposText] = useState(() =>
+    threadAgentRepos(profile ?? { repos: [] }).join("\n"),
   );
   const [purpose, setPurpose] = useState(profile?.purpose ?? "");
   const [instructions, setInstructions] = useState(profile?.instructions ?? "");
@@ -202,8 +214,13 @@ function ThreadAgentForm({
     accepts: accepts.trim(),
     returns: returns.trim(),
   };
+  const repos = reposText
+    .split(/[\n,]/)
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
   const complete =
     Object.values(text).every((value) => value !== "") &&
+    type !== "" &&
     homeProjectId !== null &&
     routes.every((route) => route.when.trim() !== "" && route.agentId !== null);
 
@@ -240,6 +257,7 @@ function ThreadAgentForm({
 
   const save = async () => {
     if (homeProjectId === null) return;
+    if (type === "") return;
     const agent: ThreadAgentMain = {
       kind: "main",
       // Fixed once created. A name without Latin letters or digits gets a made-up ID.
@@ -247,7 +265,9 @@ function ThreadAgentForm({
         profile?.id ??
         ThreadAgentId.make(threadAgentIdFromName(text.name) || `agent-${randomUUID().slice(0, 8)}`),
       ...text,
+      type,
       projectIds,
+      repos,
       routes: routes.flatMap((route) =>
         route.agentId === null ? [] : [{ when: route.when.trim(), agentId: route.agentId }],
       ),
@@ -329,6 +349,39 @@ function ThreadAgentForm({
             />
           </Field>
           <Field
+            label={gt("Type", { $context: "field label: durable agent type" })}
+            hint={gt("Each durable agent is exactly one type")}
+            htmlFor={`${formId}-type`}
+          >
+            <Select
+              value={type === "" ? null : type}
+              onValueChange={(value) => {
+                if (typeof value === "string" && isThreadAgentType(value)) setType(value);
+              }}
+            >
+              <SelectTrigger id={`${formId}-type`} size="sm">
+                <SelectValue placeholder={gt("Select a type")}>
+                  {type === "" ? null : threadAgentTypeLabel(type, gt)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {THREAD_AGENT_TYPES.map((value) => {
+                  const label = threadAgentTypeLabel(value, gt);
+                  return (
+                    <SelectItem key={value} value={value} label={label}>
+                      {label}
+                    </SelectItem>
+                  );
+                })}
+              </SelectPopup>
+            </Select>
+          </Field>
+          {profile !== null ? (
+            <Field label={gt("Routing ID")} htmlFor={`${formId}-id`}>
+              <Input id={`${formId}-id`} readOnly value={profile.id} />
+            </Field>
+          ) : null}
+          <Field
             label={gt("Purpose")}
             hint={gt("What this agent is responsible for")}
             htmlFor={`${formId}-purpose`}
@@ -391,6 +444,19 @@ function ThreadAgentForm({
             </Field>
           </div>
           <LinkedProjects projects={projects} selected={projectIds} onChange={setProjectIds} />
+          <Field
+            label={gt("Repos")}
+            hint={gt("Optional repository locators, one per line")}
+            htmlFor={`${formId}-repos`}
+          >
+            <Textarea
+              id={`${formId}-repos`}
+              aria-describedby={`${formId}-repos-hint`}
+              rows={2}
+              value={reposText}
+              onChange={(event) => setReposText(event.target.value)}
+            />
+          </Field>
           <fieldset className="min-w-0 space-y-2">
             <legend className="text-sm font-medium">
               <T>Routes to other agents</T>
@@ -490,6 +556,21 @@ function ThreadAgentForm({
       </DialogFooter>
     </>
   );
+}
+
+function threadAgentTypeLabel(type: ThreadAgentType, gt: (message: string) => string): string {
+  switch (type) {
+    case "router":
+      return gt("Router");
+    case "orchestrator":
+      return gt("Orchestrator");
+    case "builder":
+      return gt("Builder");
+    case "tester":
+      return gt("Tester");
+    case "merger":
+      return gt("Merger");
+  }
 }
 
 function LinkedProjects({

@@ -30,6 +30,7 @@ const main = (name: string, environmentId = here) =>
       kind: "main",
       id: ThreadAgentId.make(name.toLowerCase()),
       name,
+      type: "orchestrator",
       purpose: "",
       accepts: "",
       returns: "",

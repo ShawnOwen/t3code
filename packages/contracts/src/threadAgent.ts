@@ -9,6 +9,7 @@ import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
  */
 const THREAD_AGENT_ID_MAX_LENGTH = 64;
 export const THREAD_AGENT_INSTRUCTIONS_MAX_LENGTH = 12_000;
+const THREAD_AGENT_REPOS_MAX = 50;
 
 /** Fixed when the agent is created. Renaming the agent keeps it, so routes and children hold. */
 export const ThreadAgentId = TrimmedNonEmptyString.check(
@@ -17,7 +18,20 @@ export const ThreadAgentId = TrimmedNonEmptyString.check(
 );
 export type ThreadAgentId = typeof ThreadAgentId.Type;
 
+/** Exclusive durable-agent role. Independent of main/child membership. */
+export const THREAD_AGENT_TYPES = [
+  "router",
+  "orchestrator",
+  "builder",
+  "tester",
+  "merger",
+] as const;
+export const ThreadAgentType = Schema.Literals(THREAD_AGENT_TYPES);
+export type ThreadAgentType = typeof ThreadAgentType.Type;
+
 const agentText = (maxLength: number) => TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength));
+const repoLocator = TrimmedNonEmptyString.check(Schema.isMaxLength(300));
+const reposField = Schema.Array(repoLocator).check(Schema.isMaxLength(THREAD_AGENT_REPOS_MAX));
 
 /** Work this agent hands to another agent instead of doing itself. */
 export const ThreadAgentRoute = Schema.Struct({
@@ -26,7 +40,7 @@ export const ThreadAgentRoute = Schema.Struct({
 });
 export type ThreadAgentRoute = typeof ThreadAgentRoute.Type;
 
-const summaryFields = {
+const identityFields = {
   kind: Schema.Literal("main"),
   id: ThreadAgentId,
   name: agentText(80),
@@ -39,8 +53,14 @@ const summaryFields = {
   routes: Schema.Array(ThreadAgentRoute).check(Schema.isMaxLength(50)),
 };
 
+const writeSummaryFields = {
+  ...identityFields,
+  type: ThreadAgentType,
+  repos: Schema.optional(reposField),
+};
+
 export const ThreadAgentMain = Schema.Struct({
-  ...summaryFields,
+  ...writeSummaryFields,
   instructions: agentText(THREAD_AGENT_INSTRUCTIONS_MAX_LENGTH),
 });
 export type ThreadAgentMain = typeof ThreadAgentMain.Type;
@@ -52,23 +72,50 @@ export const ThreadAgent = Schema.Union([ThreadAgentMain, ThreadAgentChild]);
 export type ThreadAgent = typeof ThreadAgent.Type;
 
 /** What thread lists carry: every list update would otherwise resend the instructions. */
-export const ThreadAgentMainSummary = Schema.Struct(summaryFields);
+export const ThreadAgentMainSummary = Schema.Struct({
+  ...identityFields,
+  type: Schema.optional(Schema.String),
+  repos: Schema.optional(reposField),
+});
 export type ThreadAgentMainSummary = typeof ThreadAgentMainSummary.Type;
 export const ThreadAgentSummary = Schema.Union([ThreadAgentMainSummary, ThreadAgentChild]);
 export type ThreadAgentSummary = typeof ThreadAgentSummary.Type;
 
-/** Lenient on read, so a later profile rule never fails a whole thread or list. */
-export const StoredThreadAgent = Schema.NullOr(ThreadAgent).pipe(
-  Schema.catchDecoding(() => Effect.succeedSome(null)),
-);
-export const StoredThreadAgentSummary = Schema.NullOr(ThreadAgentSummary).pipe(
-  Schema.catchDecoding(() => Effect.succeedSome(null)),
-);
+const storedSummaryFields = {
+  ...identityFields,
+  type: Schema.optional(Schema.String),
+  repos: Schema.optional(reposField),
+};
+const StoredThreadAgentMain = Schema.Struct({
+  ...storedSummaryFields,
+  instructions: agentText(THREAD_AGENT_INSTRUCTIONS_MAX_LENGTH),
+});
+const StoredThreadAgentMainSummary = Schema.Struct(storedSummaryFields);
 
-export function threadAgentSummary(agent: ThreadAgent): ThreadAgentSummary {
+/** Lenient on read, so a later profile rule never fails a whole thread or list. */
+export const StoredThreadAgent = Schema.NullOr(
+  Schema.Union([StoredThreadAgentMain, ThreadAgentChild]),
+).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)));
+export const StoredThreadAgentSummary = Schema.NullOr(
+  Schema.Union([StoredThreadAgentMainSummary, ThreadAgentChild]),
+).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)));
+
+export function threadAgentSummary(
+  agent:
+    | ThreadAgent
+    | ThreadAgentSummary
+    | (ThreadAgentMainSummary & { readonly instructions: string }),
+): ThreadAgentSummary {
   if (agent.kind === "child") return agent;
+  if (!("instructions" in agent)) return agent;
   const { instructions: _instructions, ...summary } = agent;
   return summary;
+}
+
+export function threadAgentRepos(agent: {
+  readonly repos?: ReadonlyArray<string> | undefined;
+}): ReadonlyArray<string> {
+  return agent.repos ?? [];
 }
 
 const words = (name: string) =>
@@ -87,8 +134,25 @@ export function threadAgentIdFromName(name: string): string {
     .replace(/-+$/, "");
 }
 
-/** The main thread's title. The prefix makes a plain title search for "agent" find every agent. */
-export function threadAgentTitle(agent: Pick<ThreadAgentMainSummary, "id" | "name">): string {
+/** The PR 26 title form. Still used to recognise threads that were never set up. */
+export function legacyThreadAgentTitle(agent: Pick<ThreadAgentMainSummary, "id" | "name">): string {
   const name = words(agent.name);
   return `AGENT_${(name.length === 0 ? agent.id.split("-") : name).join("_").toUpperCase()}`;
+}
+
+/** The main thread's title is the persona name. The routing ID stays on the profile. */
+export function threadAgentTitle(agent: Pick<ThreadAgentMainSummary, "id" | "name">): string {
+  const name = agent.name.trim();
+  return name === "" ? agent.id : name;
+}
+
+export function isThreadAgentType(value: string): value is ThreadAgentType {
+  return (THREAD_AGENT_TYPES as ReadonlyArray<string>).includes(value);
+}
+
+/** Unknown or missing stored types are unset, so an older profile still loads. */
+export function threadAgentTypeOf(agent: {
+  readonly type?: string | undefined;
+}): ThreadAgentType | undefined {
+  return agent.type !== undefined && isThreadAgentType(agent.type) ? agent.type : undefined;
 }

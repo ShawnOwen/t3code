@@ -13257,5 +13257,17 @@
   "c9bfce5d6b2b4a7f": "暂停或继续",
   "336232ab88900440": "启动时重新打开上次的会话",
   "c9c45a75a5eb7696": "返回你在此设备上最后查看的会话。",
-  "a8033fbc87736cd4": "启动 恢复 继续 会话 重启 重新打开"
+  "a8033fbc87736cd4": "启动 恢复 继续 会话 重启 重新打开",
+  "6b38fdde8009f62c": "Type",
+  "7df21faa26794525": "Each durable agent is exactly one type",
+  "ca4a64baa118d164": "Select a type",
+  "453285923391bded": "Router",
+  "e2555840cd6b2d65": "Orchestrator",
+  "2bb143ee64b2602e": "Builder",
+  "203199494de634a1": "Tester",
+  "a0ac6b357414d245": "Merger",
+  "0fe1ee0c38be7a02": "Routing ID",
+  "c17c924692db0409": "Repos",
+  "33c85901b5de82bc": "Optional repository locators, one per line",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread."
 }
