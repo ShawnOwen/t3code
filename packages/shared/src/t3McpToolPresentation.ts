@@ -397,6 +397,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t3_agent: tool(["Update", "Updating", "Updated", "a persistent agent"], "thread-organize"),
   t3_agent_list: tool(["List", "Listing", "Listed", "persistent agents"], "thread-list"),
+  t3_agent_routing: tool(["Route", "Routing", "Routed", "durable-agent work"], "thread-organize"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),

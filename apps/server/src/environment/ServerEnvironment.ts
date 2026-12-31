@@ -267,6 +267,7 @@ export const make = Effect.gen(function* () {
       threadActiveReorder: true,
       threadAutoSettleOptOut: true,
       threadAgents: true,
+      agentRouting: true,
       threadProjectMove: true,
       threadProjectMoveFromScratch: true,
       threadProjectFromScratch: true,
