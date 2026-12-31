@@ -7,6 +7,7 @@ const profile: ThreadAgentMain = {
   kind: "main",
   id: ThreadAgentId.make("release-desk"),
   name: "Release Desk",
+  type: "merger",
   purpose: "Ships releases",
   instructions: "Never skip the changelog.",
   accepts: "Release requests",

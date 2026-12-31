@@ -817,6 +817,7 @@ describe("sidebar selection menu", () => {
         kind: "main" as const,
         id: ThreadAgentId.make("release-desk"),
         name: "Release Desk",
+        type: "merger" as const,
         purpose: "Ships releases",
         accepts: "Release requests",
         returns: "A version and its notes",

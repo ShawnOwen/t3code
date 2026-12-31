@@ -20,6 +20,7 @@ const agent = {
   kind: "main",
   id: ThreadAgentId.make("release-desk"),
   name: "Release Desk",
+  type: "merger",
   purpose: "Ships releases",
   instructions: "Never skip the changelog.",
   accepts: "Release requests",
@@ -83,5 +84,24 @@ it.effect("prefixes a demoted main once", () =>
   Effect.sync(() => {
     assert.equal(demote("AGENT_RELEASE_DESK"), "Previous AGENT_RELEASE_DESK");
     assert.equal(demote("Previous AGENT_RELEASE_DESK"), "Previous AGENT_RELEASE_DESK");
+  }),
+);
+
+it.effect("retitles a PR 26 AGENT_ main thread to the persona", () =>
+  Effect.sync(() => {
+    const current = thread("main", "AGENT_RELEASE_DESK", agent) as ThreadAgentMainThread;
+    const plan = planThreadAgentChange({
+      command: {
+        type: "thread.agent.set",
+        commandId: CommandId.make("retitle"),
+        threadId: current.id,
+        agent,
+      },
+      thread: current,
+      mains: [current],
+      now,
+    });
+    if ("refused" in plan) return assert.fail(plan.refused);
+    assert.equal(plan.threads[0]?.title, "Release Desk");
   }),
 );

@@ -916,6 +916,7 @@ it.effect("lists agents for anyone and changes them only with full access", () =
     kind: "main" as const,
     id: ThreadAgentId.make("release-desk"),
     name: "Release Desk",
+    type: "merger",
     purpose: "Ships releases",
     instructions: "Never skip the changelog.",
     accepts: "Release requests",

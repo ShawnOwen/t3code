@@ -213,6 +213,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
             kind: "main",
             id: ThreadAgentId.make(name),
             name,
+            type: "orchestrator",
             purpose: `${name} purpose`,
             instructions,
             accepts: `${name} input`,

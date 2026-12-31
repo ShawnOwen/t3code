@@ -56,15 +56,16 @@ An agent is a role with one **main thread** that stays open as the address for i
 
 On web and desktop, open the agent menu in the thread header (or **Agent** in the thread's menu) and choose **Make this an agent…**. To start from an empty thread, choose **New agent…** from the robot button at the top of the sidebar. Fill in:
 
-- **Name**: The main thread is titled `AGENT_<NAME>`, so searching for "agent" finds every agent. Search lists agents above other threads.
+- **Name**: The persona shown as the main thread title. The routing ID stays fixed if you rename the agent.
+- **Type**: Required. Exactly one of Router, Orchestrator, Builder, Tester, or Merger.
 - **Purpose**, **Accepts**, and **Returns**: What the agent does, the work it takes, and what it sends back.
 - **Instructions**: Sent to the model in the main thread and in every other thread of the agent, with any provider.
-- **Linked projects** and **Routes to other agents** (optional): Where it works, and which agent gets work it should pass on.
+- **Linked projects**, **Repos**, and **Routes to other agents** (optional): Where it works, which repositories it belongs to, and which agent gets work it should pass on.
 
 Then you can:
 
 - **Assign threads**: Choose an agent from any thread's agent menu to put the thread under it, or **No agent** to take it out. Forks and subagents of an agent's thread join the agent.
-- **See your agents**: The robot button's **Agents only** lists each agent with its purpose; select its thread count to show its other threads. Below them, **Not set up** lists threads titled like an agent (`AGENT_…`) that have no agent yet. **Set up** opens the form with the name filled in.
+- **See your agents**: The robot button's **Agents only** lists each agent with its purpose; select its thread count to show its other threads. Below them, **Not set up** lists threads titled like an agent (`AGENT_…`) that have no agent yet. **Set up** opens the form with the name filled in. After setup, the main thread title is the persona, and search for `agent_` still finds threads that are not set up.
 - **Filter**: The robot button also hides everything that belongs to an agent, or shows the threads of one agent. The choice is stored on this device and combines with the project filter.
 - **Move the agent**: In a thread under the agent, choose **Make this …'s main thread…**. The old main thread stays with the agent as an ordinary thread.
 - **Change or remove it**: Choose **Agent settings…** or **Remove agent** in the main thread. Removing it keeps every thread.

@@ -2,12 +2,16 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ServerCommand,
-  type ThreadAgentMain,
+  legacyThreadAgentTitle,
   threadAgentTitle,
+  threadAgentTypeOf,
 } from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 
-export type ThreadAgentMainThread = OrchestrationV2AppThread & { readonly agent: ThreadAgentMain };
+export type ThreadAgentMainThread = OrchestrationV2AppThread & {
+  readonly agent: Extract<NonNullable<OrchestrationV2AppThread["agent"]>, { kind: "main" }>;
+};
 
 export function isThreadAgentMain(
   thread: OrchestrationV2AppThread,
@@ -99,7 +103,12 @@ export function planThreadAgentChange(input: {
     };
   }
   // A title the user changed stays until the agent itself is renamed.
-  const retitle = current?.kind !== "main" || current.name !== agent.name;
+  // The PR 26 AGENT_ title is not a custom title; setup and the next save replace it.
+  const retitle =
+    current?.kind !== "main" ||
+    current.name !== agent.name ||
+    thread.title === legacyThreadAgentTitle(agent) ||
+    (current?.kind === "main" && thread.title === legacyThreadAgentTitle(current));
   const wasSettled = thread.settledOverride === "settled";
   return {
     threads: [
@@ -151,6 +160,7 @@ export function threadAgentInstructions(input: {
   const main = input.mains.find((candidate) => candidate.agent.id === membership?.id);
   if (membership === null || main === undefined) return LEFT_AGENT_INSTRUCTIONS;
   const { agent } = main;
+  const type = threadAgentTypeOf(agent);
   const routes = agent.routes.flatMap((route) => {
     const target = input.mains.find((candidate) => candidate.agent.id === route.agentId);
     return target === undefined
@@ -161,9 +171,10 @@ export function threadAgentInstructions(input: {
     `<${INSTRUCTIONS_TAG}>`,
     `This replaces every earlier <${INSTRUCTIONS_TAG}> block.`,
     membership.kind === "main"
-      ? `You are the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`), and this is its main thread: the one lasting address people and other threads send its work to. Keep its ongoing context here. When another thread sends you work, send the result back to that thread with \`t3_thread_send\` unless T3 already returns it.`
-      : `This thread works for the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`). Its main thread is \`${main.id}\`: send it results and decisions it must keep with \`t3_thread_send\` unless T3 already returns them.`,
+      ? `You are the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`)${type ? `, type ${type}` : ""}, and this is its main thread: the one lasting address people and other threads send its work to. Keep its ongoing context here. When another thread sends you work, send the result back to that thread with \`t3_thread_send\` unless T3 already returns it.`
+      : `This thread works for the persistent agent "${inBlock(agent.name)}" (\`${agent.id}\`)${type ? `, type ${type}` : ""}. Its main thread is \`${main.id}\`: send it results and decisions it must keep with \`t3_thread_send\` unless T3 already returns them.`,
     ...[
+      ...(type ? [`Type: ${type}`] : []),
       `Purpose: ${agent.purpose}`,
       `Accepts: ${agent.accepts}`,
       `Returns: ${agent.returns}`,

@@ -186,10 +186,16 @@ const ThreadMoveTool = Tool.make("t3_thread_move", {
   .annotate(Tool.Destructive, true);
 
 const { kind: _kind, id: _id, ...agentProfileFields } = ThreadAgentMain.fields;
+const {
+  kind: _summaryKind,
+  id: _summaryId,
+  instructions: _summaryInstructions,
+  ...agentListFields
+} = ThreadAgentMain.fields;
 const AgentTool = Tool.make("t3_agent", {
   ...commandTool,
   description:
-    "Find or manage persistent agents: each has one main thread that never ends, the address for its work. list: every agent; with `agentId`, that one and its instructions. Send work to an agent's `threadId` with `t3_thread_send`. Only when the user asks: save makes a thread (omit `threadId` for this one) an agent's main thread, or replaces its whole `profile`; `takeOver` moves existing `agentId` here. assign: make a thread a child of `agentId`. remove: end its agent role.",
+    "Find or manage persistent agents. Each has one lasting main thread. list: every agent; with `agentId`, that one plus instructions. Send work with `t3_thread_send`. Save only when asked; `profile` needs type. `takeOver` moves `agentId` here. assign: child of `agentId`. remove: end the role.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "save", "assign", "remove"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -203,7 +209,8 @@ const AgentTool = Tool.make("t3_agent", {
       agents: Schema.Array(
         Schema.Struct({
           agentId: ThreadAgentId,
-          ...agentProfileFields,
+          ...agentListFields,
+          type: Schema.optional(Schema.String),
           instructions: Schema.optional(agentProfileFields.instructions),
           threadId: ThreadId,
           link: Schema.String,
