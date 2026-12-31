@@ -69,15 +69,16 @@ Then you can:
 - **Move the agent**: In a thread under the agent, choose **Make this …'s main thread…**. The old main thread stays with the agent as an ordinary thread.
 - **Change or remove it**: Choose **Agent settings…** or **Remove agent** in the main thread. Removing it keeps every thread.
 
-A main thread cannot be settled, archived, or deleted, and neither can its project be removed, until you move or remove the agent. Agents work within one environment. Other agents find them and their main threads with the `t3_agent` tool, and send them work as a message to the main thread.
+A main thread cannot be settled, marked done, archived, or deleted, and neither can its project be removed, until you move or remove the agent. A thread titled `AGENT_…` that is not set up as an agent is still a task. Every other session, including subagents, is a task and stays open until you mark it done. Agents work within one environment. Other agents find them and their main threads with the `t3_agent` tool, and send them work as a message to the main thread.
 
 ## Settle, snooze, and archive
 
-| Action      | When to use          | Effect                                                                                                                                         |
-| ----------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Settle**  | Task is done for now | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).   |
-| **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
-| **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
+| Action        | When to use       | Effect                                                                                                                                                                                                  |
+| ------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Settle**    | Hide for now      | Moves to **Settled**; stays searchable; any new message reactivates it. Settle is not done. Closes idle terminals (and stops actions with `stopOnSettle: true`).                                        |
+| **Snooze**    | Defer until later | Hides until wake time (thread keeps working in the background). Snooze is not done. Wakes early on approvals, questions, errors, or new messages.                                                       |
+| **Mark done** | Task is finished  | Records a definition of done, settles, and archives the task so it leaves the active list. Durable agent main threads cannot be marked done.                                                            |
+| **Archive**   | Out of the way    | Asks you to confirm, then leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. Unarchive reopens a done task. |
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 

@@ -13243,5 +13243,11 @@
   "c9bfce5d6b2b4a7f": "Pausar ou retomar",
   "336232ab88900440": "Reabrir a última thread ao iniciar",
   "c9c45a75a5eb7696": "Volte à última conversa que você visualizou neste dispositivo.",
-  "a8033fbc87736cd4": "inicialização restaurar retomar sessão reiniciar reabrir"
+  "a8033fbc87736cd4": "inicialização restaurar retomar sessão reiniciar reabrir",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread.",
+  "9fd97bfb755a1379": "Mark done",
+  "2e056704f3884bd8": "Mark \"{title}\" done? This records the definition of done, settles the task, and archives it.",
+  "7ecfb3acd0208102": "Task completed and checked.",
+  "22aed838880c1d87": "Task marked done, but navigation failed",
+  "fd2f26bcd840059e": "Failed to mark task done"
 }

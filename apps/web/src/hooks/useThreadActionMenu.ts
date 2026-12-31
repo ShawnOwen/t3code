@@ -111,7 +111,6 @@ export function useThreadActionMenu(input: {
   const runThreadAgentAction = useThreadAgentActions();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
-  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error),
@@ -354,13 +353,40 @@ export function useThreadActionMenu(input: {
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
-        case "archive": {
-          if (confirmThreadArchive) {
-            const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg('Archive thread "{title}"?', { title: thread.title }))),
+        case "mark-done": {
+          const confirmed = await settlePromise(() =>
+            api.dialogs.confirm(
+              m(
+                msg(
+                  'Mark "{title}" done? This records the definition of done, settles the task, and archives it.',
+                  { title: thread.title },
+                ),
+              ),
+            ),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
+          let didArchive = false;
+          const result = await archiveThread(threadRef, {
+            definitionOfDone: m(msg("Task completed and checked.")),
+            onArchived: () => {
+              didArchive = true;
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            failureToast(
+              didArchive
+                ? m(msg("Task marked done, but navigation failed"))
+                : m(msg("Failed to mark task done")),
+              squashAtomCommandFailure(result),
             );
-            if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
+          return;
+        }
+        case "archive": {
+          const confirmed = await settlePromise(() =>
+            api.dialogs.confirm(m(msg('Archive thread "{title}"?', { title: thread.title }))),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
           let didArchive = false;
           const result = await archiveThread(threadRef, {
             onArchived: () => {

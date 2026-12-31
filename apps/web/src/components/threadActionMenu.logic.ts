@@ -18,6 +18,7 @@ export type ThreadActionMenuId =
   | "unpin"
   | "settle"
   | "unsettle"
+  | "mark-done"
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
@@ -214,6 +215,16 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
+    ...(state.isAgentMain === true
+      ? []
+      : [
+          {
+            id: "mark-done" as const,
+            label: resolve(msg("Mark done")),
+            icon: "circle-check",
+            disabled: state.isRunning,
+          },
+        ]),
     ...(state.supports.snooze
       ? [
           state.isSnoozed

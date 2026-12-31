@@ -13176,5 +13176,11 @@
   "c9bfce5d6b2b4a7f": "일시 정지 또는 재개",
   "336232ab88900440": "시작할 때 마지막 스레드 다시 열기",
   "c9c45a75a5eb7696": "이 기기에서 마지막으로 본 대화로 돌아갑니다.",
-  "a8033fbc87736cd4": "시작 복원 재개 세션 다시 시작 다시 열기"
+  "a8033fbc87736cd4": "시작 복원 재개 세션 다시 시작 다시 열기",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread.",
+  "9fd97bfb755a1379": "Mark done",
+  "2e056704f3884bd8": "Mark \"{title}\" done? This records the definition of done, settles the task, and archives it.",
+  "7ecfb3acd0208102": "Task completed and checked.",
+  "22aed838880c1d87": "Task marked done, but navigation failed",
+  "fd2f26bcd840059e": "Failed to mark task done"
 }
