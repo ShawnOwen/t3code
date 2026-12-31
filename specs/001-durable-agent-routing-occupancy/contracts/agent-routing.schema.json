@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://t3.codes/schemas/agent-routing.json",
+  "title": "T3 durable-agent routing contract",
+  "type": "object",
+  "required": ["primeAgentId", "nodes", "maxConcurrentJobs", "maxWorktrees"],
+  "properties": {
+    "primeAgentId": { "type": "string", "minLength": 1 },
+    "maxConcurrentJobs": { "type": "integer", "minimum": 1 },
+    "maxWorktrees": { "type": "integer", "minimum": 1 },
+    "nodes": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["agentId", "type", "upstream", "downstream"],
+        "properties": {
+          "agentId": { "type": "string", "minLength": 1 },
+          "type": {
+            "enum": ["router", "orchestrator", "builder", "tester", "merger"]
+          },
+          "upstream": { "type": "array", "items": { "type": "string" } },
+          "downstream": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

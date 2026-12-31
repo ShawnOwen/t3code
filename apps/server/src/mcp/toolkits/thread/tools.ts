@@ -22,6 +22,10 @@ import {
   clampedPositiveInt,
   ThreadAgentId,
   ThreadAgentMain,
+  RoutingHierarchy,
+  RoutingIntake,
+  RoutingSnapshot,
+  BuilderOccupancyState,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -30,6 +34,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as AgentRouting from "../../../agentRouting/AgentRouting.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -216,6 +221,29 @@ const AgentTool = Tool.make("t3_agent", {
   .annotate(Tool.Title, "Persistent agents")
   .annotate(Tool.Destructive, true);
 
+const AgentRoutingTool = Tool.make("t3_agent_routing", {
+  ...commandTool,
+  description:
+    "Read or drive the durable-agent routing chain. snapshot: hierarchy, occupancy, and work. occupancy: read the builder vacant/busy map, or set one builder. configure: save Prime and the typed chain. intake: classify work that entered Prime and assign a vacant builder. advance: builder_handoff, tester_fail, tester_pass, or merger_accept. cleanup: finish the loop and free the builder. No new builder work while occupancy is busy.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["snapshot", "configure", "intake", "occupancy", "advance", "cleanup"]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    hierarchy: Schema.optional(RoutingHierarchy),
+    intake: Schema.optional(RoutingIntake),
+    builderAgentId: Schema.optional(ThreadAgentId),
+    occupancy: Schema.optional(BuilderOccupancyState),
+    worktreeCount: Schema.optional(Schema.Int),
+    workId: Schema.optional(TrimmedNonEmptyString),
+    event: Schema.optional(
+      Schema.Literals(["builder_handoff", "tester_fail", "tester_pass", "merger_accept"]),
+    ),
+  }),
+  success: RoutingSnapshot,
+  dependencies: [...commandTool.dependencies, AgentRouting.AgentRouting],
+})
+  .annotate(Tool.Title, "Durable-agent routing")
+  .annotate(Tool.Destructive, true);
+
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
@@ -313,6 +341,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransferTool,
   ThreadMoveTool,
   AgentTool,
+  AgentRoutingTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

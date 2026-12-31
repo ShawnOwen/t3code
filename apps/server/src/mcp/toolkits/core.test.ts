@@ -57,6 +57,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as AgentRouting from "../../agentRouting/AgentRouting.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -90,6 +91,11 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  Layer.provide(
+    Layer.mock(AgentRouting.AgentRouting)({
+      snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+    }),
+  ),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
   Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -983,6 +989,37 @@ it.effect("lists agents for anyone and changes them only with full access", () =
   );
 });
 
+it.effect("routing snapshot is readable and intake stays a write", () => {
+  const snapshot = { hierarchy: null, occupancy: {}, workItems: [] };
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (
+      access: McpInvocationContext.McpClientCaller["access"],
+      input: Record<string, unknown>,
+    ) =>
+      server
+        .callTool({ name: "t3_agent_routing", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const listed = yield* call("auto", { action: "snapshot" });
+    expect(listed.structuredContent).toEqual(snapshot);
+    expect(declaredFailure(yield* call("auto", { action: "intake" }))).toMatchObject({
+      code: "capability_denied",
+    });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      ),
+    ),
+  );
+});
+
 it.effect("an MCP pin lands above every existing pin, as a client pin does", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   let targetPinnedAt: DateTime.Utc | null = null;
@@ -1101,6 +1138,11 @@ it.effect("search names the calling thread, so an agent can tell its own match a
           }),
         ),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(
+          Layer.mock(AgentRouting.AgentRouting)({
+            snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+          }),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -1282,6 +1324,11 @@ it.effect("hides act-as-caller tools from a client caller", () =>
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(
+          Layer.mock(AgentRouting.AgentRouting)({
+            snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+          }),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -1413,6 +1460,11 @@ it.effect.each([
             runNow: () => Effect.fail(error),
           }),
         ),
+        Layer.provide(
+          Layer.mock(AgentRouting.AgentRouting)({
+            snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+          }),
+        ),
       ),
     ),
   ),
@@ -1460,6 +1512,11 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
                   lastRunError: "the provider is disabled",
                 },
               } as never),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(AgentRouting.AgentRouting)({
+            snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
           }),
         ),
       ),
@@ -1544,6 +1601,11 @@ it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(
+            Layer.mock(AgentRouting.AgentRouting)({
+              snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+            }),
+          ),
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
           Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
@@ -1590,6 +1652,11 @@ it.effect(
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(
+            Layer.mock(AgentRouting.AgentRouting)({
+              snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+            }),
+          ),
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
           Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
@@ -1688,6 +1755,11 @@ it.effect("discovers workflow stop targets and requires orchestration capability
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(
+          Layer.mock(AgentRouting.AgentRouting)({
+            snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+          }),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -1895,6 +1967,11 @@ it.effect(
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(
+            Layer.mock(AgentRouting.AgentRouting)({
+              snapshot: () => Effect.succeed({ hierarchy: null, occupancy: {}, workItems: [] }),
+            }),
+          ),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
               getById: (projectId) =>

@@ -29,9 +29,16 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as AgentRouting from "../../../agentRouting/AgentRouting.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
+
+const routingFailure = (cause: AgentRouting.AgentRoutingError) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: cause.message,
+  });
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -253,6 +260,89 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { threadId: thread.id, agentId: agent?.id ?? null };
+      }),
+    ),
+  ),
+  t3_agent_routing: McpToolAccess.either(
+    (input) =>
+      input.action === "snapshot" ||
+      (input.action === "occupancy" && input.occupancy === undefined),
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const routing = yield* AgentRouting.AgentRouting;
+        if (input.action === "occupancy") {
+          return yield* routing
+            .occupancy(
+              input.builderAgentId === undefined ? {} : { builderAgentId: input.builderAgentId },
+            )
+            .pipe(Effect.mapError(routingFailure));
+        }
+        return yield* routing.snapshot().pipe(Effect.mapError(routingFailure));
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input, check) =>
+      Effect.gen(function* () {
+        const routing = yield* AgentRouting.AgentRouting;
+        yield* check;
+        switch (input.action) {
+          case "configure":
+            if (input.hierarchy === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "configure requires hierarchy.",
+              });
+            }
+            return yield* routing.configure(input.hierarchy).pipe(Effect.mapError(routingFailure));
+          case "intake":
+            if (input.intake === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "intake requires intake.",
+              });
+            }
+            return yield* routing.intake(input.intake).pipe(Effect.mapError(routingFailure));
+          case "occupancy":
+            if (input.builderAgentId === undefined || input.occupancy === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "occupancy writes require builderAgentId and occupancy.",
+              });
+            }
+            return yield* routing
+              .occupancy(
+                input.worktreeCount === undefined
+                  ? { builderAgentId: input.builderAgentId, state: input.occupancy }
+                  : {
+                      builderAgentId: input.builderAgentId,
+                      state: input.occupancy,
+                      worktreeCount: input.worktreeCount,
+                    },
+              )
+              .pipe(Effect.mapError(routingFailure));
+          case "advance":
+            if (input.workId === undefined || input.event === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "advance requires workId and event.",
+              });
+            }
+            return yield* routing
+              .advance({ workId: input.workId, event: input.event })
+              .pipe(Effect.mapError(routingFailure));
+          case "cleanup":
+            if (input.workId === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "cleanup requires workId.",
+              });
+            }
+            return yield* routing.cleanup(input.workId).pipe(Effect.mapError(routingFailure));
+          default:
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Unknown routing action.",
+            });
+        }
       }),
     ),
   ),
