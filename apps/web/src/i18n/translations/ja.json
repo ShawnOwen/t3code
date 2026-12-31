@@ -13179,5 +13179,11 @@
   "c9bfce5d6b2b4a7f": "一時停止または再開",
   "336232ab88900440": "起動時に前回のスレッドを開く",
   "c9c45a75a5eb7696": "このデバイスで最後に表示した会話に戻ります。",
-  "a8033fbc87736cd4": "起動 復元 再開 セッション 再起動 再度開く"
+  "a8033fbc87736cd4": "起動 復元 再開 セッション 再起動 再度開く",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread.",
+  "9fd97bfb755a1379": "Mark done",
+  "2e056704f3884bd8": "Mark \"{title}\" done? This records the definition of done, settles the task, and archives it.",
+  "7ecfb3acd0208102": "Task completed and checked.",
+  "22aed838880c1d87": "Task marked done, but navigation failed",
+  "fd2f26bcd840059e": "Failed to mark task done"
 }

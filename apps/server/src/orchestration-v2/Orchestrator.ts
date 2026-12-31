@@ -5209,17 +5209,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
-        case "thread.archive":
+        case "thread.archive": {
+          const definitionOfDone = command.definitionOfDone;
+          const completing = definitionOfDone !== undefined;
           return {
             ...thread,
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            ...(completing
+              ? {
+                  taskDoneAt: now,
+                  definitionOfDone,
+                  settledOverride: "settled" as const,
+                  settledAt: thread.settledAt ?? now,
+                  unsettledAt: null,
+                  pinnedAt: null,
+                  pinOrderKey: null,
+                  activeOrderKey: null,
+                  snoozedUntil: null,
+                  snoozedAt: null,
+                }
+              : {}),
             updatedAt: now,
           };
+        }
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return {
+            ...thread,
+            archivedAt: null,
+            taskDoneAt: null,
+            definitionOfDone: null,
+            updatedAt: now,
+          };
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =

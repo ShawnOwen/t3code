@@ -13251,5 +13251,11 @@
   "f6737ab2f0520c04": "Stop reading aloud",
   "336232ab88900440": "Otwórz ponownie ostatni wątek przy uruchomieniu",
   "c9c45a75a5eb7696": "Wróć do ostatniej rozmowy wyświetlonej na tym urządzeniu.",
-  "a8033fbc87736cd4": "uruchamianie przywróć wznów sesja restart otwórz ponownie"
+  "a8033fbc87736cd4": "uruchamianie przywróć wznów sesja restart otwórz ponownie",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread.",
+  "9fd97bfb755a1379": "Mark done",
+  "2e056704f3884bd8": "Mark \"{title}\" done? This records the definition of done, settles the task, and archives it.",
+  "7ecfb3acd0208102": "Task completed and checked.",
+  "22aed838880c1d87": "Task marked done, but navigation failed",
+  "fd2f26bcd840059e": "Failed to mark task done"
 }

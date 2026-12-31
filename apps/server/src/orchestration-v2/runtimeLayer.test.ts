@@ -14198,6 +14198,17 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
           /main thread of the agent "Release Desk"/,
         );
       }
+      assert.match(
+        yield* refusal(
+          orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: commandId(),
+            threadId: mainId,
+            definitionOfDone: "Task completed and checked.",
+          }),
+        ),
+        /main thread of the agent "Release Desk"/,
+      );
       const projectDeletion = yield* projects
         .delete({ commandId: commandId(), projectId, force: true })
         .pipe(Effect.flip);
@@ -14220,10 +14231,29 @@ it.layer(layerSharedApplicationDataPlaneTest)("persistent agents", (it) => {
       });
 
       yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: commandId(),
+        threadId: childId,
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.taskDoneAt ?? null);
+      yield* orchestrator.dispatch({
+        type: "thread.unsnooze",
+        commandId: commandId(),
+        threadId: childId,
+        reason: "user",
+      });
+      yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: commandId(),
         threadId: childId,
+        definitionOfDone: "Child task finished.",
       });
+      const completedChild = (yield* orchestrator.getThreadProjection(childId)).thread;
+      assert.isNotNull(completedChild.taskDoneAt ?? null);
+      assert.equal(completedChild.definitionOfDone, "Child task finished.");
+      assert.equal(completedChild.settledOverride, "settled");
+      assert.isNotNull(completedChild.archivedAt);
       yield* setAgent(otherId, null);
       assert.isUndefined((yield* orchestrator.getThreadShell(otherId))?.agent);
       // A later agent with the same ID starts without the removed one's threads.

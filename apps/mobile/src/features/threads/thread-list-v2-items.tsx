@@ -991,7 +991,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
-  const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
+  const handleArchive = useCallback(() => {
+    Dialog.confirm({
+      title: gt("Archive thread?"),
+      message: gt('Archive "{title}"? This removes it from the active list.', {
+        title: thread.title,
+      }),
+      confirmText: gt("Archive", { $context: "verb, confirms archiving a thread" }),
+      onConfirm: () => {
+        onArchiveThread(thread);
+      },
+    });
+  }, [gt, onArchiveThread, thread]);
 
   const canUnsettle = variant === "slim";
   // The gate's only time-dependent edge is the queued-turn grace window, so its

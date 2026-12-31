@@ -41,6 +41,7 @@ describe("buildThreadActionMenuItems", () => {
         ? [
             "unpin",
             "unsettle",
+            "mark-done",
             "unsnooze",
             "rename",
             "regenerate-title",
@@ -51,6 +52,7 @@ describe("buildThreadActionMenuItems", () => {
         : [
             "pin",
             "settle",
+            "mark-done",
             "snooze",
             "rename",
             "regenerate-title",
@@ -79,6 +81,7 @@ describe("buildThreadActionMenuItems", () => {
       "delete",
     ]);
     expect(items.some((item) => item.id === "auto-settle")).toBe(false);
+    expect(items.some((item) => item.id === "mark-done")).toBe(false);
     expect(items.find((item) => item.id === "agent")?.children?.map((item) => item.id)).toEqual([
       "agent:setup",
     ]);
@@ -91,6 +94,7 @@ describe("buildThreadActionMenuItems", () => {
       canTurnIntoProject: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "mark-done")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
   });
 

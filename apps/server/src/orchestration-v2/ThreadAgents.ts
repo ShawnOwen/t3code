@@ -53,7 +53,9 @@ export function planThreadAgentChange(input: {
   const { agent } = command;
   const current = thread.agent ?? null;
   const holder = (id: string) => mains.find((main) => main.agent.id === id);
-  const released = isThreadAgentMain(thread) ? { autoSettleDisabledAt: null } : {};
+  const released = isThreadAgentMain(thread)
+    ? { autoSettleDisabledAt: null, taskDoneAt: null, definitionOfDone: null }
+    : {};
 
   // An archived thread can still leave, so it does not rejoin a later agent with the same ID.
   if (agent === null) {
@@ -110,6 +112,8 @@ export function planThreadAgentChange(input: {
         titleRegeneration: null,
         autoSettleDisabledAt: thread.autoSettleDisabledAt ?? now,
         pinnedAt: current?.kind === "main" ? thread.pinnedAt : (thread.pinnedAt ?? now),
+        taskDoneAt: null,
+        definitionOfDone: null,
         ...(wasSettled ? { settledOverride: "active", settledAt: null, unsettledAt: now } : {}),
         updatedAt: now,
       },
@@ -122,6 +126,8 @@ export function planThreadAgentChange(input: {
                 ? previous.title
                 : `Previous ${previous.title}`,
               autoSettleDisabledAt: null,
+              taskDoneAt: null,
+              definitionOfDone: null,
               pinnedAt: null,
               pinOrderKey: null,
               updatedAt: now,

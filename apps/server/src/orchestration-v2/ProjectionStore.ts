@@ -2078,6 +2078,12 @@ export function threadShellFromProjection(
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     ...(projection.thread.agent ? { agent: threadAgentSummary(projection.thread.agent) } : {}),
+    ...(projection.thread.taskDoneAt == null
+      ? {}
+      : {
+          taskDoneAt: projection.thread.taskDoneAt,
+          definitionOfDone: projection.thread.definitionOfDone ?? null,
+        }),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2384,6 +2390,12 @@ function shellFromState(input: {
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
     ...(input.state.thread.agent ? { agent: threadAgentSummary(input.state.thread.agent) } : {}),
+    ...(input.state.thread.taskDoneAt == null
+      ? {}
+      : {
+          taskDoneAt: input.state.thread.taskDoneAt,
+          definitionOfDone: input.state.thread.definitionOfDone ?? null,
+        }),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,

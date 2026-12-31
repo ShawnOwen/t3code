@@ -13257,5 +13257,11 @@
   "c9bfce5d6b2b4a7f": "暂停或继续",
   "336232ab88900440": "启动时重新打开上次的会话",
   "c9c45a75a5eb7696": "返回你在此设备上最后查看的会话。",
-  "a8033fbc87736cd4": "启动 恢复 继续 会话 重启 重新打开"
+  "a8033fbc87736cd4": "启动 恢复 继续 会话 重启 重新打开",
+  "eeffdc6eab635f47": "This thread is not an agent's main thread.",
+  "9fd97bfb755a1379": "Mark done",
+  "2e056704f3884bd8": "Mark \"{title}\" done? This records the definition of done, settles the task, and archives it.",
+  "7ecfb3acd0208102": "Task completed and checked.",
+  "22aed838880c1d87": "Task marked done, but navigation failed",
+  "fd2f26bcd840059e": "Failed to mark task done"
 }

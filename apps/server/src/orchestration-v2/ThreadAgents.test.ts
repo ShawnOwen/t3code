@@ -11,7 +11,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { planThreadAgentChange, type ThreadAgentMainThread } from "./ThreadAgents.ts";
+import {
+  planThreadAgentChange,
+  threadAgentRefusal,
+  type ThreadAgentMainThread,
+} from "./ThreadAgents.ts";
 
 const now = DateTime.makeUnsafe("2026-07-24T09:00:00.000Z");
 const projectId = ProjectId.make("project:thread-agents");
@@ -83,5 +87,72 @@ it.effect("prefixes a demoted main once", () =>
   Effect.sync(() => {
     assert.equal(demote("AGENT_RELEASE_DESK"), "Previous AGENT_RELEASE_DESK");
     assert.equal(demote("Previous AGENT_RELEASE_DESK"), "Previous AGENT_RELEASE_DESK");
+  }),
+);
+
+it.effect("refuses archive on a durable main and allows it on an AGENT_ titled task", () =>
+  Effect.sync(() => {
+    const main = thread("main", "AGENT_RELEASE_DESK", agent);
+    const titled = thread("titled", "AGENT_RELEASE_DESK", null);
+    assert.match(
+      threadAgentRefusal(
+        { type: "thread.archive", commandId: CommandId.make("archive-main"), threadId: main.id },
+        main,
+      ) ?? "",
+      /cannot be archived/,
+    );
+    assert.equal(
+      threadAgentRefusal(
+        {
+          type: "thread.archive",
+          commandId: CommandId.make("archive-titled"),
+          threadId: titled.id,
+        },
+        titled,
+      ),
+      undefined,
+    );
+  }),
+);
+
+it.effect("clears done when a task becomes or leaves an agent main", () =>
+  Effect.sync(() => {
+    const open = {
+      ...thread("task", "Ship it", null),
+      taskDoneAt: now,
+      definitionOfDone: "Shipped",
+      settledOverride: "settled" as const,
+      settledAt: now,
+    };
+    const promoted = planThreadAgentChange({
+      command: {
+        type: "thread.agent.set",
+        commandId: CommandId.make("promote"),
+        threadId: open.id,
+        agent,
+      },
+      thread: open,
+      mains: [],
+      now,
+    });
+    if ("refused" in promoted) throw new Error(promoted.refused);
+    assert.equal(promoted.threads[0]?.taskDoneAt, null);
+    assert.equal(promoted.threads[0]?.definitionOfDone, null);
+    assert.equal(promoted.threads[0]?.settledOverride, "active");
+
+    const removed = planThreadAgentChange({
+      command: {
+        type: "thread.agent.set",
+        commandId: CommandId.make("remove"),
+        threadId: open.id,
+        agent: null,
+      },
+      thread: { ...open, agent },
+      mains: [],
+      now,
+    });
+    if ("refused" in removed) throw new Error(removed.refused);
+    assert.equal(removed.threads[0]?.agent, null);
+    assert.equal(removed.threads[0]?.taskDoneAt, null);
   }),
 );
